@@ -22,6 +22,11 @@ FLCLASH_SRC=/data/user/0/com.follow.clash/files/config.yaml
 SUB_SRC="$RUNDIR/subscription.yaml"
 SUB_URL_FILE="$RUNDIR/subscription_url"
 SUB_TIME_FILE="$RUNDIR/subscription_time"
+SUB_INTERVAL_FILE="$RUNDIR/subscription_interval"
+SUB_LAST_TRY_FILE="$RUNDIR/subscription_last_try"
+SUB_LOCK="$RUNDIR/subscription.lock"
+DEFAULT_SUB_INTERVAL=21600
+SUB_RETRY_DELAY=900
 GEODIR=/data/user/0/com.follow.clash/files
 PROXY_APP=com.follow.clash
 LOG="$RUNDIR/tproxy.log"
@@ -242,8 +247,76 @@ print_status_json() {
   st=0
   [ -f "$SUB_TIME_FILE" ] && st=$(cat "$SUB_TIME_FILE" 2>/dev/null)
   case "$st" in ''|*[!0-9]*) st=0 ;; esac
-  printf '{"disabled":%d,"service":%d,"core":%d,"rules":%d,"source":"%s","subscription_url":"%s","subscription_time":%s}\n' \
-    "$disabled" "$svc" "$core" "$rule" "$src_kind" "$(json_escape "$url")" "$st"
+  interval=$(read_sub_interval)
+  next=0
+  if [ "$interval" -gt 0 ] && [ "$st" -gt 0 ]; then
+    next=$((st + interval))
+  fi
+  printf '{"disabled":%d,"service":%d,"core":%d,"rules":%d,"source":"%s","subscription_url":"%s","subscription_time":%s,"subscription_interval":%s,"subscription_next":%s}\n' \
+    "$disabled" "$svc" "$core" "$rule" "$src_kind" "$(json_escape "$url")" "$st" "$interval" "$next"
+}
+
+read_sub_interval() {
+  _v=$DEFAULT_SUB_INTERVAL
+  if [ -f "$SUB_INTERVAL_FILE" ]; then
+    _v=$(tr -d ' \t\r\n' < "$SUB_INTERVAL_FILE" 2>/dev/null)
+  fi
+  case "$_v" in
+    ''|off|OFF|disable|false) echo 0; return 0 ;;
+    *[!0-9]*) echo "$DEFAULT_SUB_INTERVAL"; return 0 ;;
+  esac
+  [ "$_v" -eq 0 ] && { echo 0; return 0; }
+  [ "$_v" -lt 60 ] && _v=60
+  [ "$_v" -gt 2592000 ] && _v=2592000
+  echo "$_v"
+}
+
+sub_lock() {
+  _i=0
+  while ! mkdir "$SUB_LOCK" 2>/dev/null; do
+    if [ -d "$SUB_LOCK" ]; then
+      _t=$(cat "$SUB_LOCK/started" 2>/dev/null)
+      case "$_t" in ''|*[!0-9]*) _t=0 ;; esac
+      _n=$(date +%s)
+      if [ "$_t" -gt 0 ] && [ $((_n - _t)) -gt 420 ]; then
+        rm -rf "$SUB_LOCK"
+        continue
+      fi
+    fi
+    _i=$((_i + 1))
+    [ "$_i" -ge 15 ] && return 1
+    sleep 1
+  done
+  date +%s > "$SUB_LOCK/started" 2>/dev/null
+  printf '%s\n' "$$" > "$SUB_LOCK/pid" 2>/dev/null
+  return 0
+}
+
+sub_unlock() {
+  rm -rf "$SUB_LOCK"
+}
+
+set_subscription_interval() {
+  _v=$(printf '%s' "${1:-}" | tr -d ' \t\r\n')
+  case "$_v" in
+    off|OFF|disable) _v=0 ;;
+  esac
+  case "$_v" in
+    ''|*[!0-9]*) echo "ERR 间隔必须是秒数，或 off"; return 2 ;;
+  esac
+  if [ "$_v" -ne 0 ]; then
+    [ "$_v" -lt 60 ] && _v=60
+    [ "$_v" -gt 2592000 ] && _v=2592000
+  fi
+  mkdir -p "$RUNDIR"
+  printf '%s\n' "$_v" > "$SUB_INTERVAL_FILE"
+  rm -f "$SUB_LAST_TRY_FILE"
+  if [ "$_v" -eq 0 ]; then
+    echo "OK 已关闭订阅自动更新"
+  else
+    echo "OK 订阅自动更新间隔 ${_v} 秒"
+  fi
+  log "subscription interval set to $_v"
 }
 
 fetch_subscription() {
@@ -258,33 +331,33 @@ fetch_subscription() {
   fi
 }
 
-update_subscription() {
+sync_subscription_files() {
   _url=${1:-}
   case "$_url" in
     http://*|https://*) ;;
-    *) echo "ERR URL 必须以 http:// 或 https:// 开头"; return 2 ;;
+    *) echo "URL 必须以 http:// 或 https:// 开头"; return 2 ;;
   esac
   _url_clean=$(printf '%s' "$_url" | tr -d ' \t\r\n')
   if [ "$_url_clean" != "$_url" ]; then
-    echo "ERR URL 含空白字符"
+    echo "URL 含空白字符"
     return 2
   fi
   mkdir -p "$RUNDIR"
-  _tmp="$RUNDIR/subscription.tmp"
-  _test="$RUNDIR/subscription.test.yaml"
+  _tmp="$RUNDIR/subscription.tmp.$$"
+  _test="$RUNDIR/subscription.test.$$.yaml"
   rm -f "$_tmp" "$_test"
   if ! fetch_subscription "$_url" "$_tmp" 2>>"$LOG"; then
-    echo "ERR 下载失败，检查 URL 或系统 curl"
+    echo "下载失败，检查 URL 或系统 curl"
     rm -f "$_tmp"
     return 1
   fi
   if [ ! -s "$_tmp" ]; then
-    echo "ERR 订阅返回空内容"
+    echo "订阅返回空内容"
     rm -f "$_tmp"
     return 1
   fi
   if ! grep -q 'proxies:' "$_tmp" && ! grep -q 'proxy-groups:' "$_tmp" && ! grep -q 'proxy-providers:' "$_tmp"; then
-    echo "ERR 内容不是 Clash/mihomo 配置：缺少 proxies / proxy-groups / proxy-providers"
+    echo "内容不是 Clash/mihomo 配置：缺少 proxies / proxy-groups / proxy-providers"
     rm -f "$_tmp"
     return 1
   fi
@@ -292,25 +365,87 @@ update_subscription() {
     copy_geo_atomic "$GEODIR/$f" "$RUNDIR/$f"
   done
   if ! $AWK -f "$MODDIR/scripts/gen_config.awk" "$_tmp" > "$_test" 2>"$RUNDIR/gen.log"; then
-    echo "ERR 配置转换失败"
+    echo "配置转换失败：$(tail -n 1 "$RUNDIR/gen.log" 2>/dev/null)"
     rm -f "$_tmp" "$_test"
     return 1
   fi
   if ! "$MODDIR/bin/mihomo" -t -d "$RUNDIR" -f "$_test" >"$RUNDIR/configtest.log" 2>&1; then
-    echo "ERR 订阅校验失败：$(tail -n 1 "$RUNDIR/configtest.log" 2>/dev/null)"
+    echo "订阅校验失败：$(tail -n 1 "$RUNDIR/configtest.log" 2>/dev/null)"
     rm -f "$_tmp" "$_test"
     return 1
   fi
-  mv -f "$_tmp" "$SUB_SRC"
+  if ! mv -f "$_tmp" "$SUB_SRC"; then
+    echo "写入订阅配置失败"
+    rm -f "$_tmp" "$_test"
+    return 1
+  fi
   printf '%s\n' "$_url" > "$SUB_URL_FILE"
   date +%s > "$SUB_TIME_FILE"
   rm -f "$_test"
+  log "subscription sync ok"
+  return 0
+}
+
+update_subscription() {
+  _url=${1:-}
+  if ! sub_lock; then
+    echo "ERR 已有订阅更新正在进行"
+    return 1
+  fi
+  _rc=0
+  _out=$(sync_subscription_files "$_url" 2>&1) || _rc=$?
+  sub_unlock
+  if [ "$_rc" -ne 0 ]; then
+    echo "ERR $_out"
+    return "$_rc"
+  fi
   log "subscription updated"
   if [ ! -f "$MODDIR/disable" ]; then
     do_stop
     start_service_bg
   fi
   echo "OK 订阅已更新并通过 mihomo 校验，核心重启中"
+  return 0
+}
+
+auto_subscription_tick() {
+  [ -f "$SUB_URL_FILE" ] || return 0
+  _interval=$(read_sub_interval)
+  [ "$_interval" -gt 0 ] || return 0
+  _now=$(date +%s)
+  _last=0
+  if [ -f "$SUB_TIME_FILE" ]; then
+    _last=$(cat "$SUB_TIME_FILE" 2>/dev/null)
+    case "$_last" in ''|*[!0-9]*) _last=0 ;; esac
+  fi
+  if [ "$_last" -gt 0 ] && [ $((_now - _last)) -lt "$_interval" ]; then
+    return 0
+  fi
+  _try=0
+  if [ -f "$SUB_LAST_TRY_FILE" ]; then
+    _try=$(cat "$SUB_LAST_TRY_FILE" 2>/dev/null)
+    case "$_try" in ''|*[!0-9]*) _try=0 ;; esac
+  fi
+  _retry=$_interval
+  [ "$_retry" -gt "$SUB_RETRY_DELAY" ] && _retry=$SUB_RETRY_DELAY
+  [ "$_retry" -lt 60 ] && _retry=60
+  if [ "$_try" -gt 0 ] && [ $((_now - _try)) -lt "$_retry" ]; then
+    return 0
+  fi
+  echo "$_now" > "$SUB_LAST_TRY_FILE"
+  _url=$(cat "$SUB_URL_FILE" 2>/dev/null)
+  if ! sub_lock; then
+    log "subscription auto update skipped: lock busy"
+    return 0
+  fi
+  _rc=0
+  _out=$(sync_subscription_files "$_url" 2>&1) || _rc=$?
+  sub_unlock
+  if [ "$_rc" -eq 0 ]; then
+    log "subscription auto updated"
+  else
+    log "subscription auto update failed: $_out"
+  fi
   return 0
 }
 
@@ -455,6 +590,7 @@ service_loop() {
       log "module disabled; stopped"
       exit 0
     fi
+    auto_subscription_tick
     cur_src="$FLCLASH_SRC"
     [ -f "$SUB_SRC" ] && cur_src="$SUB_SRC"
     if [ ! -f "$cur_src" ]; then
@@ -532,6 +668,9 @@ case "${1:-service}" in
   remove-subscription)
     remove_subscription
     ;;
+  set-subscription-interval)
+    set_subscription_interval "${2:-}"
+    ;;
   status)
     echo "core_pid=$(cat "$PIDFILE" 2>/dev/null || echo none)"
     if rules_present; then echo "rules=present"; else echo "rules=missing"; fi
@@ -540,7 +679,7 @@ case "${1:-service}" in
     $SS -lntu 2>/dev/null | grep -E ":$REDIR_PORT|:$TPROXY_PORT|:$DNS_PORT" || true
     ;;
   *)
-    echo "usage: $0 service|enable|disable|restart|stop|status|get-status|update-subscription <url>|remove-subscription"
+    echo "usage: $0 service|enable|disable|restart|stop|status|get-status|update-subscription <url>|remove-subscription|set-subscription-interval <seconds|off>"
     exit 2
     ;;
 esac

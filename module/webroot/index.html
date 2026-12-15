@@ -41,6 +41,8 @@ button:disabled{opacity:.5;cursor:default}
 .field{margin:2px 0 10px}
 input[type=url]{width:100%;font:inherit;font-size:14px;padding:11px 12px;border:1px solid var(--line);border-radius:12px;background:var(--bg);color:var(--text);outline:none}
 input[type=url]:focus{border-color:var(--accent)}
+select{font:inherit;font-size:13.5px;padding:9px 11px;border:1px solid var(--line);border-radius:11px;background:var(--bg);color:var(--text);outline:none;max-width:100%}
+select:focus{border-color:var(--accent)}
 .btns{display:flex;gap:8px;flex-wrap:wrap}
 .msg{min-height:18px;margin-top:10px;font-size:12.5px;color:var(--sub);white-space:pre-wrap;word-break:break-word}
 .msg.ok{color:var(--good)} .msg.err{color:var(--bad)}
@@ -74,6 +76,7 @@ pre{background:var(--code);border:1px solid var(--line);border-radius:12px;paddi
       <div class="kv"><span>iptables 规则</span><span id="stRules">—</span></div>
       <div class="kv"><span>配置来源</span><span id="stSource">—</span></div>
       <div class="kv"><span>订阅更新时间</span><span id="stTime">—</span></div>
+      <div class="kv"><span>订阅自动更新</span><span id="stAuto">—</span></div>
       <div class="kv"><span>订阅地址</span><span id="stUrl">—</span></div>
     </div>
   </section>
@@ -87,6 +90,17 @@ pre{background:var(--code);border:1px solid var(--line);border-radius:12px;paddi
       <button id="btnUpdate" class="primary">保存并更新</button>
       <button id="btnRemove">移除订阅</button>
       <button id="btnRestart">重启核心</button>
+    </div>
+    <div class="btns" style="margin-top:8px">
+      <select id="subInterval">
+        <option value="0">关闭自动更新</option>
+        <option value="3600">每 1 小时</option>
+        <option value="21600">每 6 小时</option>
+        <option value="43200">每 12 小时</option>
+        <option value="86400">每 24 小时</option>
+        <option value="604800">每 7 天</option>
+      </select>
+      <button id="btnSetInterval">设置定时</button>
     </div>
     <div class="msg" id="msg"></div>
   </section>
@@ -140,6 +154,15 @@ pre{background:var(--code);border:1px solid var(--line);border-radius:12px;paddi
     return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()) + ' ' + p(d.getHours()) + ':' + p(d.getMinutes());
   }
 
+  function intervalLabel(sec) {
+    sec = Number(sec) || 0;
+    if (!sec) return '已关闭';
+    if (sec % 86400 === 0) return '每 ' + (sec / 86400) + ' 天';
+    if (sec % 3600 === 0) return '每 ' + (sec / 3600) + ' 小时';
+    if (sec % 60 === 0) return '每 ' + (sec / 60) + ' 分钟';
+    return '每 ' + sec + ' 秒';
+  }
+
   function paint() {
     if (!status) return;
     var disabled = !!status.disabled;
@@ -151,6 +174,18 @@ pre{background:var(--code);border:1px solid var(--line);border-radius:12px;paddi
     var sourceText = status.source === 'subscription' ? '订阅配置' : status.source === 'flclash' ? 'FlClash 配置' : '无';
     document.getElementById('stSource').textContent = sourceText;
     document.getElementById('stTime').textContent = fmtTime(status.subscription_time);
+    var interval = Number(status.subscription_interval) || 0;
+    var next = Number(status.subscription_next) || 0;
+    document.getElementById('stAuto').textContent = interval ? intervalLabel(interval) + (next ? '，下次 ' + fmtTime(next) : '') : '已关闭';
+    var sel = document.getElementById('subInterval');
+    var val = String(interval);
+    if (sel && !Array.prototype.some.call(sel.options, function (o) { return o.value === val; })) {
+      var opt = document.createElement('option');
+      opt.value = val;
+      opt.textContent = intervalLabel(interval);
+      sel.appendChild(opt);
+    }
+    if (sel) sel.value = val;
     document.getElementById('stUrl').textContent = status.subscription_url || '—';
     var hint, cls;
     if (disabled) { hint = '已停用，流量直连'; cls = 'bad'; }
@@ -189,7 +224,7 @@ pre{background:var(--code);border:1px solid var(--line);border-radius:12px;paddi
 
   function setBusy(v) {
     busy = v;
-    ['enableSwitch','btnUpdate','btnRemove','btnRestart','btnRefresh','btnLog'].forEach(function (id) {
+    ['enableSwitch','btnUpdate','btnRemove','btnRestart','btnRefresh','btnLog','btnSetInterval','subInterval'].forEach(function (id) {
       document.getElementById(id).disabled = v;
     });
   }
@@ -251,6 +286,11 @@ pre{background:var(--code);border:1px solid var(--line);border-radius:12px;paddi
 
   document.getElementById('btnRestart').addEventListener('click', function () {
     runOp('重启核心', '/system/bin/sh ' + CTRL + ' restart', [1500, 4000, 6000]);
+  });
+
+  document.getElementById('btnSetInterval').addEventListener('click', function () {
+    var secs = document.getElementById('subInterval').value;
+    runOp('设置定时更新', '/system/bin/sh ' + CTRL + ' set-subscription-interval ' + shQuote(secs), [800, 2200]);
   });
 
   (async function init() {
