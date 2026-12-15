@@ -106,7 +106,7 @@ ARM64 主机上若 Android SDK 的 `aapt2` 不可执行，可传入自备 aapt2�
 ### v1.1.1
 - Fix `SIGBUS` crash in mihomo's GEOIP/GeoSite lookup when FlClash rewrites its config: geo databases are copied to a temporary file, verified, and atomically renamed instead of overwriting the mmap'd file in place.
 - Same atomic geo sync used by subscription validation.
-- Mobile data (cellular) routing verified with `routing-mark: 483` on `rmnet_data2`; default UID bypass and IPv6 fallback work on cellular networks.
+- Mobile data (cellular) routing verified with `routing-mark: 0x1000000（16777216）` on `rmnet_data2`; default UID bypass and IPv6 fallback work on cellular networks.
 
 ### v1.1.0
 - Add KSU WebUI (`webroot/index.html`): status, enable/disable, subscription update/remove, core restart, log.
