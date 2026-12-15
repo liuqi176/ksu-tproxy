@@ -568,6 +568,8 @@ apply_rules() {
   $IPT6 -t filter -N KSU_TPROXY_V6 2>/dev/null
   $IPT6 -t filter -F KSU_TPROXY_V6
   $IPT6 -t filter -A KSU_TPROXY_V6 -m owner --uid-owner "$PROXY_UID" -j RETURN
+  $IPT6 -t filter -A KSU_TPROXY_V6 -p udp --dport 53 -j RETURN
+  $IPT6 -t filter -A KSU_TPROXY_V6 -p tcp --dport 53 -j RETURN
   $IPT6 -t filter -A KSU_TPROXY_V6 -j REJECT --reject-with icmp6-adm-prohibited
   $IPT6 -t filter -I OUTPUT 1 -m owner --uid-owner "$UID_RANGE" -j KSU_TPROXY_V6
 
@@ -582,6 +584,8 @@ rules_present() {
   $IPT -t mangle -C OUTPUT -p udp -m owner --uid-owner "$UID_RANGE" -j KSU_TPROXY_MARK 2>/dev/null || return 1
   $IPT -t mangle -C PREROUTING -p udp -m mark --mark "$MARK" -j KSU_TPROXY_UDP 2>/dev/null || return 1
   $IPT6 -t filter -C OUTPUT -m owner --uid-owner "$UID_RANGE" -j KSU_TPROXY_V6 2>/dev/null || return 1
+  $IPT6 -t filter -C KSU_TPROXY_V6 -p udp --dport 53 -j RETURN 2>/dev/null || return 1
+  $IPT6 -t filter -C KSU_TPROXY_V6 -p tcp --dport 53 -j RETURN 2>/dev/null || return 1
   $IP rule show 2>/dev/null | grep -q "fwmark $MARK lookup $TABLE" || return 1
   $IP route show table "$TABLE" 2>/dev/null | grep -q "^local default dev lo" || return 1
   return 0
