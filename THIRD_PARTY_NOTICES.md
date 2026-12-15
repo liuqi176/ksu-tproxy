@@ -6,7 +6,8 @@
 
 | 项目 | 用途 | 许可证 | 链接 |
 |---|---|---|---|
-| [MetaCubeX/mihomo](https://github.com/MetaCubeX/mihomo) | Android 端透明代理核心；模块构建时下载 `v1.19.35` 的 `android-arm64-v8a` 二进制（sha256 `e46bfa99847ccfd88e68cd5b3afc522d90b132fd7b699ea92f4527ef13f86a79`），负责 TCP redir、UDP TPROXY、fake-ip DNS 与规则分流 | MIT | https://github.com/MetaCubeX/mihomo |
+| [MetaCubeX/mihomo](https://github.com/MetaCubeX/mihomo) | Android 端透明代理核心；模块发布包含从 `v1.19.35` 源码自编译的低内存 Android arm64 二进制（build tags：`with_gvisor with_low_memory no_tailscale no_zerotier no_easytier no_fake_tcp`，Go 1.22.2，`42,139,952` 字节，sha256 `a0879a9cd81da58a2096ad1490c03091d1c8fb085358d69868271d96e9d0da38`），负责 TCP redir、UDP TPROXY、fake-ip DNS 与规则分流；构建脚本见 `module/build_mihomo_lowmem.sh` | MIT | https://github.com/MetaCubeX/mihomo |
+| [Go](https://go.dev/) | mihomo 二进制内嵌的 Go 运行时与标准库 | BSD-3-Clause | https://go.dev/ |
 | [suqi8/coui](https://github.com/suqi8/coui) | Android 控制 App 的 UI 组件库（COUI 2.1.0：`coui-ui`、`coui-preference`，自动带入 `coui-core` / `coui-squircle` / `coui-shader`） | Apache-2.0 | https://github.com/suqi8/coui |
 | [tiann/KernelSU](https://github.com/tiann/KernelSU) | KernelSU 模块格式、`module.prop` / `service.sh` / `webroot` WebUI 规范与 `ksu.exec` JS 接口；WebUI 页面依据官方 `Module WebUI` 文档编写 | 见项目 LICENSE（GPL-3.0） | https://github.com/tiann/KernelSU |
 | [KernelSU WebUI JS API](https://www.npmjs.com/package/kernelsu) | WebUI 中 `ksu.exec` 的调用方式参考；页面内联实现了同协议的 Promise 封装，未直接打包该 npm 包 | 见上游项目 | https://www.npmjs.com/package/kernelsu |

@@ -2,18 +2,17 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")" && pwd)"
-OUT="${1:-/sdcard/Download/DSH-Go/ksu-tproxy-v1.0.0.zip}"
+OUT="${1:-/sdcard/Download/DSH-Go/ksu-tproxy-v1.1.5.zip}"
 BIN="$ROOT/bin/mihomo"
-URL="https://github.com/MetaCubeX/mihomo/releases/download/v1.19.35/mihomo-android-arm64-v8-v1.19.35.gz"
-SHA="e46bfa99847ccfd88e68cd5b3afc522d90b132fd7b699ea92f4527ef13f86a79"
+SHA="a0879a9cd81da58a2096ad1490c03091d1c8fb085358d69868271d96e9d0da38"
 
 if [ ! -f "$BIN" ]; then
-  mkdir -p "$ROOT/bin"
-  echo "[build] downloading mihomo v1.19.35 android arm64-v8a..."
-  wget -q -O "$BIN.gz" "$URL"
-  gzip -dc "$BIN.gz" > "$BIN"
-  rm -f "$BIN.gz"
-  chmod 0755 "$BIN"
+  if [ -x "$ROOT/build_mihomo_lowmem.sh" ]; then
+    "$ROOT/build_mihomo_lowmem.sh"
+  else
+    echo "[build] missing bin/mihomo; run build_mihomo_lowmem.sh first" >&2
+    exit 1
+  fi
 fi
 printf '%s  %s\n' "$SHA" "$BIN" | sha256sum -c -
 
@@ -27,9 +26,9 @@ exec_files = {
 }
 entries = []
 for dirpath, dirnames, filenames in os.walk(root):
-    dirnames[:] = [d for d in dirnames if d not in {'.git', '__pycache__'}]
+    dirnames[:] = [d for d in dirnames if d not in {'.git', '__pycache__', '.build'}]
     for name in filenames:
-        if name == 'build.sh' or name.endswith('.pyc'):
+        if name in {'build.sh', 'build_mihomo_lowmem.sh'} or name.endswith('.pyc'):
             continue
         full = os.path.join(dirpath, name)
         rel = os.path.relpath(full, root).replace(os.sep, '/')

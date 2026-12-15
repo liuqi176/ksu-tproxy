@@ -1,5 +1,6 @@
 # build outputs
 module/build/
+module/.build/
 module/bin/mihomo
 module/bin/mihomo.gz
 app/build/

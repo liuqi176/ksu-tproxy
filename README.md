@@ -7,7 +7,7 @@ KernelSU 透明代理模块 + KSU WebUI + COUI Android 控制 App。
 ## 组成
 
 - `module/`：KernelSU 模块（Android arm64-v8a）
-  - 内嵌 **mihomo v1.19.35**，由模块开机时拉起独立核心；
+  - 内嵌 **mihomo v1.19.35 低内存构建**（`with_low_memory`，裁剪未使用的 outbound），由模块开机时拉起独立核心；
   - TCP `REDIRECT :7892`、UDP `TPROXY :7893`、DNS `:1053`；`ip rule fwmark 0x1e2` → table `100`；
   - 复用 `com.follow.clash` 的 `config.yaml` 作为默认配置，也支持模块自有订阅 `subscription.yaml`；
   - 带 `webroot/index.html`，安装后在 KernelSU 管理器 / KSU WebUI 中打开；
@@ -38,7 +38,7 @@ KernelSU 透明代理模块 + KSU WebUI + COUI Android 控制 App。
 ### 模块
 
 - Release：https://github.com/liuqi176/ksu-tproxy/releases
-- 文件：`ksu-tproxy-v1.1.4.zip`
+- 文件：`ksu-tproxy-v1.1.5.zip`
 - 安装：KernelSU 管理器 → 模块 → 从本地安装 → 选择 zip → 重启。
 - 重启后在 KernelSU 管理器模块页或 KSU WebUI App 打开「透明代理」WebUI。
 
@@ -72,10 +72,13 @@ sh /data/adb/modules/ksu-tproxy/scripts/tproxy.sh set-mode direct
 
 ```sh
 cd module
-./build.sh /tmp/ksu-tproxy-v1.1.4.zip
+./build_mihomo_lowmem.sh
+./build.sh /tmp/ksu-tproxy-v1.1.5.zip
 ```
 
-`build.sh` 需要 `wget`、`sha256sum`、`python3`；首次构建会下载 mihomo v1.19.35 Android arm64-v8a 并用固定 sha256 校验；zip 内含 `webroot/index.html`。
+`build_mihomo_lowmem.sh` 需要 `git`、`go` 和网络；从 `MetaCubeX/mihomo` `v1.19.35` 源码构建 Android arm64 二进制，构建标签为 `with_gvisor with_low_memory no_tailscale no_zerotier no_easytier no_fake_tcp`，固定 `BUILD_TIME=2026-12-15T14:00:00Z`，Go 版本 `1.22.2`（脚本使用 `GOTOOLCHAIN=go1.22.2`）。产物 `bin/mihomo` 大小 `42,139,952` 字节，sha256 为 `a0879a9cd81da58a2096ad1490c03091d1c8fb085358d69868271d96e9d0da38`。
+
+`build.sh` 需要 `sha256sum`、`python3`，并校验上面的低内存二进制 sha256；缺少 `bin/mihomo` 时会自动调用 `build_mihomo_lowmem.sh`；zip 内含 `webroot/index.html`。
 
 ### 控制 App
 
@@ -100,7 +103,8 @@ ARM64 主机上若 Android SDK 的 `aapt2` 不可执行，可传入自备 aapt2�
 
 感谢所有上游项目，完整列表、许可证和链接见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。特别感谢：
 
-- [MetaCubeX/mihomo](https://github.com/MetaCubeX/mihomo) — 内核级透明代理核心（MIT）。Releases 中的模块 zip 内含其 Android arm64-v8a 二进制 v1.19.35；对应源码见上游仓库。
+- [MetaCubeX/mihomo](https://github.com/MetaCubeX/mihomo) — 内核级透明代理核心（MIT）。Releases 中的模块 zip 内含基于 `v1.19.35` 源码自编译的 Android arm64-v8a 低内存二进制（`with_gvisor with_low_memory no_tailscale no_zerotier no_easytier no_fake_tcp`，`42,139,952` 字节，sha256 `a0879a9cd81da58a2096ad1490c03091d1c8fb085358d69868271d96e9d0da38`）；对应源码见上游仓库。
+- [Go](https://go.dev/) — 上述 mihomo 二进制内嵌 Go 运行时与标准库（BSD-3-Clause）；构建版本 `go1.22.2`。
 - [suqi8/coui](https://github.com/suqi8/coui) — 控制 App 的 ColorOS 风格 UI 组件库（Apache-2.0）。
 - [tiann/KernelSU](https://github.com/tiann/KernelSU) — 模块机制与 WebUI `ksu.exec` 接口（GPL-3.0）。
 - [FlClash](https://github.com/concord-net/FlClash) — 默认配置格式兼容来源（GPL-3.0）。
@@ -111,6 +115,11 @@ ARM64 主机上若 Android SDK 的 `aapt2` 不可执行，可传入自备 aapt2�
 本仓库代码以 **GPL-3.0** 发布，见 [LICENSE](LICENSE)。第三方组件遵守其各自许可证；mihomo 二进制为 MIT 许可，源码见 https://github.com/MetaCubeX/mihomo 。
 
 ## Changelog
+
+### v1.1.5
+- Replace the bundled mihomo binary with a low-memory Android arm64 build: `with_low_memory`, plus `no_tailscale`, `no_zerotier`, `no_easytier`, `no_fake_tcp`.
+- Binary size reduced from `64,060,568` bytes to `42,139,952` bytes (~34%); built from `MetaCubeX/mihomo` tag `v1.19.35` with Go 1.22.2 and validated with `mihomo -t` against the current subscription config.
+- Add `build_mihomo_lowmem.sh` and pin the new sha256 in `build.sh`; update `THIRD_PARTY_NOTICES.md` with the custom build details and Go runtime acknowledgement.
 
 ### v1.1.4
 - Add persisted mihomo proxy mode switching: `rule` / `global` / `direct`, via `set-mode` command, KSU WebUI buttons, and the COUI control app.
