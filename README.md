@@ -11,9 +11,9 @@ KernelSU 透明代理模块 + KSU WebUI + COUI Android 控制 App。
   - TCP `REDIRECT :7892`、UDP `TPROXY :7893`、DNS `:1053`；`ip rule fwmark 0x1e2` → table `100`；
   - 复用 `com.follow.clash` 的 `config.yaml` 作为默认配置，也支持模块自有订阅 `subscription.yaml`；
   - 带 `webroot/index.html`，安装后在 KernelSU 管理器 / KSU WebUI 中打开；
-  - WebUI 可查看状态、启用/停用、更新/移除 Clash YAML 订阅、设置定时更新、重启核心、查看日志。
+  - WebUI 可查看状态、启用/停用、切换规则/全局/直连模式、更新/移除 Clash YAML 订阅、设置定时更新、重启核心、查看日志。
 - `app/`：Android 控制 App（Jetpack Compose + **COUI 2.1.0**）
-  - 透明代理开关、状态、订阅更新/移除、重启核心、日志；
+  - 透明代理开关、规则/全局/直连模式切换、状态、订阅更新/移除、重启核心、日志；
   - 通过 `su -c` 调用 `/data/adb/modules/ksu-tproxy/scripts/tproxy.sh`；
   - 首次操作时由 KernelSU 弹出 root 授权。
 
@@ -31,12 +31,14 @@ KernelSU 透明代理模块 + KSU WebUI + COUI Android 控制 App。
 
 定时更新默认开启，间隔 `21600` 秒（6 小时），由模块守护服务在后台检查。到期后自动下载、校验并替换订阅；失败不覆盖旧订阅，15 分钟后重试。间隔保存在 `/data/adb/ksu-tproxy/subscription_interval`，写入 `0` 可关闭。
 
+代理模式保存在 `/data/adb/ksu-tproxy/mode`（`rule` / `global` / `direct`），生成配置时始终覆盖订阅里的 `mode:` 字段，切换时重启核心并立即生效。
+
 ## 下载 / 安装
 
 ### 模块
 
 - Release：https://github.com/liuqi176/ksu-tproxy/releases
-- 文件：`ksu-tproxy-v1.1.3.zip`
+- 文件：`ksu-tproxy-v1.1.4.zip`
 - 安装：KernelSU 管理器 → 模块 → 从本地安装 → 选择 zip → 重启。
 - 重启后在 KernelSU 管理器模块页或 KSU WebUI App 打开「透明代理」WebUI。
 
@@ -57,9 +59,12 @@ sh /data/adb/modules/ksu-tproxy/scripts/tproxy.sh update-subscription 'https://e
 sh /data/adb/modules/ksu-tproxy/scripts/tproxy.sh remove-subscription
 sh /data/adb/modules/ksu-tproxy/scripts/tproxy.sh set-subscription-interval 21600
 sh /data/adb/modules/ksu-tproxy/scripts/tproxy.sh set-subscription-interval off
+sh /data/adb/modules/ksu-tproxy/scripts/tproxy.sh set-mode rule
+sh /data/adb/modules/ksu-tproxy/scripts/tproxy.sh set-mode global
+sh /data/adb/modules/ksu-tproxy/scripts/tproxy.sh set-mode direct
 ```
 
-状态目录：`/data/adb/ksu-tproxy/`（`config.yaml`、`tproxy.log`、`subscription.yaml`、`subscription_url`、`subscription_time`、`subscription_interval`）。
+状态目录：`/data/adb/ksu-tproxy/`（`config.yaml`、`tproxy.log`、`subscription.yaml`、`subscription_url`、`subscription_time`、`subscription_interval`、`mode`）。
 
 ## 构建
 
@@ -67,7 +72,7 @@ sh /data/adb/modules/ksu-tproxy/scripts/tproxy.sh set-subscription-interval off
 
 ```sh
 cd module
-./build.sh /tmp/ksu-tproxy-v1.1.3.zip
+./build.sh /tmp/ksu-tproxy-v1.1.4.zip
 ```
 
 `build.sh` 需要 `wget`、`sha256sum`、`python3`；首次构建会下载 mihomo v1.19.35 Android arm64-v8a 并用固定 sha256 校验；zip 内含 `webroot/index.html`。
@@ -106,6 +111,12 @@ ARM64 主机上若 Android SDK 的 `aapt2` 不可执行，可传入自备 aapt2�
 本仓库代码以 **GPL-3.0** 发布，见 [LICENSE](LICENSE)。第三方组件遵守其各自许可证；mihomo 二进制为 MIT 许可，源码见 https://github.com/MetaCubeX/mihomo 。
 
 ## Changelog
+
+### v1.1.4
+- Add persisted mihomo proxy mode switching: `rule` / `global` / `direct`, via `set-mode` command, KSU WebUI buttons, and the COUI control app.
+- `gen_config.awk` now rewrites the `mode:` field from the selected mode during config generation, so subscription updates keep the chosen mode.
+- `get-status` exposes `mode`; the service config signature includes the mode and switching regenerates config and restarts the core.
+- Control app bumped to 1.1.4 (versionCode 2) and installed on device.
 
 ### v1.1.3
 - Add scheduled subscription refresh in the service loop. Default interval is `21600` seconds (6 hours); successful refresh atomically replaces the subscription and restarts the core, failures keep the previous config and retry after 900 seconds.

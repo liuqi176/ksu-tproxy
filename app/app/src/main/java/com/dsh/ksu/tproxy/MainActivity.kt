@@ -68,6 +68,7 @@ data class ProxyStatus(
     val core: Boolean = false,
     val rules: Boolean = false,
     val source: String = "none",
+    val mode: String = "rule",
     val subscriptionUrl: String = "",
     val subscriptionTime: Long = 0L,
 )
@@ -114,6 +115,7 @@ private fun parseStatus(raw: String): ProxyStatus {
         core = j.optInt("core", 0) != 0,
         rules = j.optInt("rules", 0) != 0,
         source = j.optString("source", "none"),
+        mode = j.optString("mode", "rule"),
         subscriptionUrl = j.optString("subscription_url", ""),
         subscriptionTime = j.optLong("subscription_time", 0L),
     )
@@ -123,6 +125,12 @@ private fun sourceText(source: String): String = when (source) {
     "subscription" -> "订阅配置"
     "flclash" -> "FlClash 配置"
     else -> "无可用配置"
+}
+
+private fun modeText(mode: String): String = when (mode) {
+    "global" -> "全局模式"
+    "direct" -> "直连模式"
+    else -> "规则模式"
 }
 
 private fun statusSummary(s: ProxyStatus): String = when {
@@ -269,6 +277,58 @@ private fun ProxyScreen() {
                             summary = formatEpoch(status.subscriptionTime),
                             onClick = { if (!busy) loadAll() },
                         )
+                    }
+                }
+            }
+
+            PreferenceCategory(title = "代理模式")
+            Card {
+                Column(
+                    modifier = Modifier.padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Text(
+                        text = "当前：" + modeText(status.mode),
+                        style = COUITheme.textStyles.bodyS,
+                        color = COUITheme.colorScheme.labelSecondary,
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Button(
+                            onClick = {
+                                runAction(
+                                    label = "切换到规则模式",
+                                    command = "/system/bin/sh $CTRL set-mode rule",
+                                    refreshDelayMs = 4000L,
+                                )
+                            },
+                            enabled = !busy && status.mode != "rule",
+                            modifier = Modifier.weight(1f),
+                        ) { Text(if (status.mode == "rule") "规则 ✓" else "规则") }
+                        Button(
+                            onClick = {
+                                runAction(
+                                    label = "切换到全局模式",
+                                    command = "/system/bin/sh $CTRL set-mode global",
+                                    refreshDelayMs = 4000L,
+                                )
+                            },
+                            enabled = !busy && status.mode != "global",
+                            modifier = Modifier.weight(1f),
+                        ) { Text(if (status.mode == "global") "全局 ✓" else "全局") }
+                        Button(
+                            onClick = {
+                                runAction(
+                                    label = "切换到直连模式",
+                                    command = "/system/bin/sh $CTRL set-mode direct",
+                                    refreshDelayMs = 4000L,
+                                )
+                            },
+                            enabled = !busy && status.mode != "direct",
+                            modifier = Modifier.weight(1f),
+                        ) { Text(if (status.mode == "direct") "直连 ✓" else "直连") }
                     }
                 }
             }

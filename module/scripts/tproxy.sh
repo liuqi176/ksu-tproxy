@@ -25,6 +25,7 @@ SUB_TIME_FILE="$RUNDIR/subscription_time"
 SUB_INTERVAL_FILE="$RUNDIR/subscription_interval"
 SUB_LAST_TRY_FILE="$RUNDIR/subscription_last_try"
 SUB_LOCK="$RUNDIR/subscription.lock"
+MODE_FILE="$RUNDIR/mode"
 DEFAULT_SUB_INTERVAL=21600
 SUB_RETRY_DELAY=900
 GEODIR=/data/user/0/com.follow.clash/files
@@ -106,12 +107,13 @@ prepare_config() {
   src="${1:-}"
   [ -n "$src" ] && [ -f "$src" ] || return 1
   mkdir -p "$RUNDIR"
+  MODE=$(read_mode)
   for f in GEOIP.metadb GEOSITE.dat; do
     if [ -f "$GEODIR/$f" ]; then
       copy_geo_atomic "$GEODIR/$f" "$RUNDIR/$f"
     fi
   done
-  if ! $AWK -f "$MODDIR/scripts/gen_config.awk" "$src" > "$CONF_TMP" 2>"$RUNDIR/gen.log"; then
+  if ! $AWK -v force_mode="$MODE" -f "$MODDIR/scripts/gen_config.awk" "$src" > "$CONF_TMP" 2>"$RUNDIR/gen.log"; then
     log "config gen failed"
     rm -f "$CONF_TMP"
     return 1
@@ -252,8 +254,20 @@ print_status_json() {
   if [ "$interval" -gt 0 ] && [ "$st" -gt 0 ]; then
     next=$((st + interval))
   fi
-  printf '{"disabled":%d,"service":%d,"core":%d,"rules":%d,"source":"%s","subscription_url":"%s","subscription_time":%s,"subscription_interval":%s,"subscription_next":%s}\n' \
-    "$disabled" "$svc" "$core" "$rule" "$src_kind" "$(json_escape "$url")" "$st" "$interval" "$next"
+  mode=$(read_mode)
+  printf '{"disabled":%d,"service":%d,"core":%d,"rules":%d,"source":"%s","mode":"%s","subscription_url":"%s","subscription_time":%s,"subscription_interval":%s,"subscription_next":%s}\n' \
+    "$disabled" "$svc" "$core" "$rule" "$src_kind" "$mode" "$(json_escape "$url")" "$st" "$interval" "$next"
+}
+
+read_mode() {
+  _m=rule
+  if [ -f "$MODE_FILE" ]; then
+    _m=$(tr -d ' \t\r\n' < "$MODE_FILE" 2>/dev/null | tr 'A-Z' 'a-z')
+  fi
+  case "$_m" in
+    rule|global|direct) echo "$_m" ;;
+    *) echo rule ;;
+  esac
 }
 
 read_sub_interval() {
@@ -319,6 +333,29 @@ set_subscription_interval() {
   log "subscription interval set to $_v"
 }
 
+set_mode() {
+  _m=$(printf '%s' "${1:-}" | tr -d ' \t\r\n' | tr 'A-Z' 'a-z')
+  case "$_m" in
+    rule|global|direct) ;;
+    *) echo "ERR 模式必须是 rule|global|direct"; return 2 ;;
+  esac
+  case "$_m" in
+    rule) _label="规则模式" ;;
+    global) _label="全局模式" ;;
+    direct) _label="直连模式" ;;
+  esac
+  mkdir -p "$RUNDIR"
+  printf '%s\n' "$_m" > "$MODE_FILE"
+  log "mode set to $_m"
+  if [ -f "$MODDIR/disable" ]; then
+    echo "OK 已保存为${_label}，模块启用后生效"
+    return 0
+  fi
+  do_stop
+  start_service_bg
+  echo "OK 已切换到${_label}，核心重启中"
+}
+
 fetch_subscription() {
   _url=$1
   _out=$2
@@ -364,7 +401,7 @@ sync_subscription_files() {
   for f in GEOIP.metadb GEOSITE.dat; do
     copy_geo_atomic "$GEODIR/$f" "$RUNDIR/$f"
   done
-  if ! $AWK -f "$MODDIR/scripts/gen_config.awk" "$_tmp" > "$_test" 2>"$RUNDIR/gen.log"; then
+  if ! $AWK -v force_mode="$(read_mode)" -f "$MODDIR/scripts/gen_config.awk" "$_tmp" > "$_test" 2>"$RUNDIR/gen.log"; then
     echo "配置转换失败：$(tail -n 1 "$RUNDIR/gen.log" 2>/dev/null)"
     rm -f "$_tmp" "$_test"
     return 1
@@ -604,7 +641,7 @@ service_loop() {
       continue
     fi
 
-    sig="$cur_src:$($STAT -c '%Y:%s' "$cur_src" 2>/dev/null)"
+    sig="$cur_src:$($STAT -c '%Y:%s' "$cur_src" 2>/dev/null):$(read_mode)"
     if [ "$sig" != "$src_sig" ] || [ ! -f "$CONF" ]; then
       if prepare_config "$cur_src"; then
         if [ -n "$src_sig" ] || core_alive; then
@@ -671,6 +708,9 @@ case "${1:-service}" in
   set-subscription-interval)
     set_subscription_interval "${2:-}"
     ;;
+  set-mode)
+    set_mode "${2:-}"
+    ;;
   status)
     echo "core_pid=$(cat "$PIDFILE" 2>/dev/null || echo none)"
     if rules_present; then echo "rules=present"; else echo "rules=missing"; fi
@@ -679,7 +719,7 @@ case "${1:-service}" in
     $SS -lntu 2>/dev/null | grep -E ":$REDIR_PORT|:$TPROXY_PORT|:$DNS_PORT" || true
     ;;
   *)
-    echo "usage: $0 service|enable|disable|restart|stop|status|get-status|update-subscription <url>|remove-subscription|set-subscription-interval <seconds|off>"
+    echo "usage: $0 service|enable|disable|restart|stop|status|get-status|update-subscription <url>|remove-subscription|set-subscription-interval <seconds|off>|set-mode <rule|global|direct>"
     exit 2
     ;;
 esac

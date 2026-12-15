@@ -36,6 +36,7 @@ h1{font-size:22px;margin:0;font-weight:700;letter-spacing:.2px}
 button{font:inherit;border:0;border-radius:11px;padding:10px 13px;background:#e9ecf1;color:var(--text);cursor:pointer;font-weight:600;font-size:13.5px}
 @media (prefers-color-scheme: dark){button{background:#252a32}}
 button.primary{background:var(--accent);color:#fff}
+button.active{background:var(--accent);color:#fff}
 button.link{background:transparent;color:var(--accent);padding:3px 6px;font-size:12.5px}
 button:disabled{opacity:.5;cursor:default}
 .field{margin:2px 0 10px}
@@ -75,10 +76,21 @@ pre{background:var(--code);border:1px solid var(--line);border-radius:12px;paddi
       <div class="kv"><span>代理核心</span><span id="stCore">—</span></div>
       <div class="kv"><span>iptables 规则</span><span id="stRules">—</span></div>
       <div class="kv"><span>配置来源</span><span id="stSource">—</span></div>
+      <div class="kv"><span>代理模式</span><span id="stMode">—</span></div>
       <div class="kv"><span>订阅更新时间</span><span id="stTime">—</span></div>
       <div class="kv"><span>订阅自动更新</span><span id="stAuto">—</span></div>
       <div class="kv"><span>订阅地址</span><span id="stUrl">—</span></div>
     </div>
+  </section>
+
+  <section class="card">
+    <div class="card-title">代理模式</div>
+    <div class="btns">
+      <button id="btnModeRule">规则模式</button>
+      <button id="btnModeGlobal">全局模式</button>
+      <button id="btnModeDirect">直连模式</button>
+    </div>
+    <div class="msg" id="modeMsg"></div>
   </section>
 
   <section class="card">
@@ -117,6 +129,7 @@ pre{background:var(--code);border:1px solid var(--line);border-radius:12px;paddi
   var busy = false;
   var status = null;
   var msgEl = document.getElementById('msg');
+  var modeMsgEl = document.getElementById('modeMsg');
 
   function hasKsu() {
     return typeof window.ksu !== 'undefined' && window.ksu && typeof window.ksu.exec === 'function';
@@ -141,9 +154,10 @@ pre{background:var(--code);border:1px solid var(--line);border-radius:12px;paddi
 
   function sleep(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
 
-  function setMsg(text, kind) {
-    msgEl.textContent = text || '';
-    msgEl.className = 'msg' + (kind ? ' ' + kind : '');
+  function setMsg(text, kind, el) {
+    el = el || msgEl;
+    el.textContent = text || '';
+    el.className = 'msg' + (kind ? ' ' + kind : '');
   }
 
   function fmtTime(epoch) {
@@ -163,6 +177,12 @@ pre{background:var(--code);border:1px solid var(--line);border-radius:12px;paddi
     return '每 ' + sec + ' 秒';
   }
 
+  function modeLabel(mode) {
+    if (mode === 'global') return '全局模式';
+    if (mode === 'direct') return '直连模式';
+    return '规则模式';
+  }
+
   function paint() {
     if (!status) return;
     var disabled = !!status.disabled;
@@ -173,6 +193,12 @@ pre{background:var(--code);border:1px solid var(--line);border-radius:12px;paddi
     document.getElementById('stRules').textContent = status.rules ? '已加载' : '未加载';
     var sourceText = status.source === 'subscription' ? '订阅配置' : status.source === 'flclash' ? 'FlClash 配置' : '无';
     document.getElementById('stSource').textContent = sourceText;
+    var mode = status.mode || 'rule';
+    document.getElementById('stMode').textContent = modeLabel(mode);
+    [['btnModeRule', 'rule'], ['btnModeGlobal', 'global'], ['btnModeDirect', 'direct']].forEach(function (pair) {
+      var btn = document.getElementById(pair[0]);
+      if (btn) btn.classList.toggle('active', mode === pair[1]);
+    });
     document.getElementById('stTime').textContent = fmtTime(status.subscription_time);
     var interval = Number(status.subscription_interval) || 0;
     var next = Number(status.subscription_next) || 0;
@@ -224,22 +250,23 @@ pre{background:var(--code);border:1px solid var(--line);border-radius:12px;paddi
 
   function setBusy(v) {
     busy = v;
-    ['enableSwitch','btnUpdate','btnRemove','btnRestart','btnRefresh','btnLog','btnSetInterval','subInterval'].forEach(function (id) {
+    ['enableSwitch','btnUpdate','btnRemove','btnRestart','btnRefresh','btnLog','btnSetInterval','subInterval','btnModeRule','btnModeGlobal','btnModeDirect'].forEach(function (id) {
       document.getElementById(id).disabled = v;
     });
   }
 
-  async function runOp(label, command, refreshDelays) {
+  async function runOp(label, command, refreshDelays, resultEl) {
     if (busy) return;
+    resultEl = resultEl || msgEl;
     setBusy(true);
-    setMsg(label + '中…', '');
+    setMsg(label + '中…', '', resultEl);
     try {
       var r = await ksuExec(command);
       var out = ((r.stdout || '') + (r.stderr || '')).trim();
-      if (r.errno !== 0) setMsg(out || (label + '失败，退出码 ' + r.errno), 'err');
+      if (r.errno !== 0) setMsg(out || (label + '失败，退出码 ' + r.errno), 'err', resultEl);
       else {
         var first = out.split('\n').filter(function (x) { return x.trim(); }).pop() || (label + '完成');
-        setMsg(first.replace(/^OK\s*/, ''), 'ok');
+        setMsg(first.replace(/^OK\s*/, ''), 'ok', resultEl);
       }
       var delays = refreshDelays || [1500, 4000];
       for (var i = 0; i < delays.length; i++) {
@@ -248,7 +275,7 @@ pre{background:var(--code);border:1px solid var(--line);border-radius:12px;paddi
       }
       await loadLog();
     } catch (e) {
-      setMsg(String(e && e.message ? e.message : e), 'err');
+      setMsg(String(e && e.message ? e.message : e), 'err', resultEl);
     } finally {
       setBusy(false);
       paint();
@@ -291,6 +318,18 @@ pre{background:var(--code);border:1px solid var(--line);border-radius:12px;paddi
   document.getElementById('btnSetInterval').addEventListener('click', function () {
     var secs = document.getElementById('subInterval').value;
     runOp('设置定时更新', '/system/bin/sh ' + CTRL + ' set-subscription-interval ' + shQuote(secs), [800, 2200]);
+  });
+
+  document.getElementById('btnModeRule').addEventListener('click', function () {
+    runOp('切换代理模式', '/system/bin/sh ' + CTRL + ' set-mode rule', [1500, 4000, 6000], modeMsgEl);
+  });
+
+  document.getElementById('btnModeGlobal').addEventListener('click', function () {
+    runOp('切换代理模式', '/system/bin/sh ' + CTRL + ' set-mode global', [1500, 4000, 6000], modeMsgEl);
+  });
+
+  document.getElementById('btnModeDirect').addEventListener('click', function () {
+    runOp('切换代理模式', '/system/bin/sh ' + CTRL + ' set-mode direct', [1500, 4000, 6000], modeMsgEl);
   });
 
   (async function init() {
