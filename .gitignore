@@ -1,0 +1,11 @@
+# build outputs
+module/build/
+module/bin/mihomo
+module/bin/mihomo.gz
+app/build/
+app/app/build/
+app/.gradle/
+app/local.properties
+*.iml
+.idea/
+.DS_Store

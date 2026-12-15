@@ -1,0 +1,269 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>透明代理</title>
+<style>
+:root{
+  --bg:#f2f3f5;--card:#ffffff;--text:#111827;--sub:#6b7280;--line:#e5e7eb;
+  --accent:#2f7cf6;--good:#1a9d55;--warn:#c77700;--bad:#c93535;--code:#f6f7f9;
+}
+@media (prefers-color-scheme: dark){
+  :root{--bg:#0b0c0e;--card:#17191d;--text:#f2f4f7;--sub:#9aa0aa;--line:#282c33;
+  --accent:#4c8dff;--good:#35c26b;--warn:#e0a42b;--bad:#ff6b6b;--code:#101216;}
+}
+*{box-sizing:border-box}
+html,body{margin:0;padding:0;background:var(--bg);color:var(--text);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;font-size:15px;line-height:1.45}
+.wrap{max-width:760px;margin:0 auto;padding:14px 12px 32px}
+header{display:flex;align-items:center;justify-content:space-between;padding:8px 4px 14px}
+h1{font-size:22px;margin:0;font-weight:700;letter-spacing:.2px}
+.sub{color:var(--sub);font-size:12.5px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:14px;margin-bottom:12px;box-shadow:0 1px 2px rgba(0,0,0,.03)}
+.row{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.title{font-size:15px;font-weight:650}
+.card-title{font-size:13px;font-weight:650;color:var(--sub);margin:0 0 10px;display:flex;align-items:center;justify-content:space-between}
+.grid{display:grid;grid-template-columns:1fr;gap:1px;background:var(--line);border:1px solid var(--line);border-radius:12px;overflow:hidden;margin-top:12px}
+.kv{display:flex;justify-content:space-between;gap:12px;background:var(--card);padding:9px 11px;font-size:13.5px}
+.kv span:first-child{color:var(--sub);flex:0 0 auto}
+.kv span:last-child{text-align:right;word-break:break-all}
+.switch{position:relative;display:inline-block;width:46px;height:28px;flex:0 0 auto}
+.switch input{opacity:0;width:0;height:0}
+.slider{position:absolute;cursor:pointer;inset:0;background:#c9ced6;transition:.18s;border-radius:28px}
+.slider:before{position:absolute;content:"";height:22px;width:22px;left:3px;top:3px;background:#fff;transition:.18s;border-radius:50%;box-shadow:0 1px 3px rgba(0,0,0,.25)}
+.switch input:checked+.slider{background:var(--accent)}
+.switch input:checked+.slider:before{transform:translateX(18px)}
+button{font:inherit;border:0;border-radius:11px;padding:10px 13px;background:#e9ecf1;color:var(--text);cursor:pointer;font-weight:600;font-size:13.5px}
+@media (prefers-color-scheme: dark){button{background:#252a32}}
+button.primary{background:var(--accent);color:#fff}
+button.link{background:transparent;color:var(--accent);padding:3px 6px;font-size:12.5px}
+button:disabled{opacity:.5;cursor:default}
+.field{margin:2px 0 10px}
+input[type=url]{width:100%;font:inherit;font-size:14px;padding:11px 12px;border:1px solid var(--line);border-radius:12px;background:var(--bg);color:var(--text);outline:none}
+input[type=url]:focus{border-color:var(--accent)}
+.btns{display:flex;gap:8px;flex-wrap:wrap}
+.msg{min-height:18px;margin-top:10px;font-size:12.5px;color:var(--sub);white-space:pre-wrap;word-break:break-word}
+.msg.ok{color:var(--good)} .msg.err{color:var(--bad)}
+pre{background:var(--code);border:1px solid var(--line);border-radius:12px;padding:10px;margin:0;font-size:11.5px;line-height:1.45;overflow:auto;max-height:280px;white-space:pre-wrap;word-break:break-word;color:var(--text)}
+.dot{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:6px;vertical-align:1px;background:var(--sub)}
+.dot.good{background:var(--good)} .dot.warn{background:var(--warn)} .dot.bad{background:var(--bad)}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <h1>透明代理</h1>
+      <div class="sub" id="topHint">读取状态中…</div>
+    </div>
+    <button id="btnRefresh">刷新</button>
+  </header>
+
+  <section class="card">
+    <div class="row">
+      <div>
+        <div class="title">启用透明代理</div>
+        <div class="sub" id="switchHint">读取状态中…</div>
+      </div>
+      <label class="switch"><input id="enableSwitch" type="checkbox"><span class="slider"></span></label>
+    </div>
+    <div class="grid">
+      <div class="kv"><span>模块开关</span><span id="stDisabled">—</span></div>
+      <div class="kv"><span>守护服务</span><span id="stService">—</span></div>
+      <div class="kv"><span>代理核心</span><span id="stCore">—</span></div>
+      <div class="kv"><span>iptables 规则</span><span id="stRules">—</span></div>
+      <div class="kv"><span>配置来源</span><span id="stSource">—</span></div>
+      <div class="kv"><span>订阅更新时间</span><span id="stTime">—</span></div>
+      <div class="kv"><span>订阅地址</span><span id="stUrl">—</span></div>
+    </div>
+  </section>
+
+  <section class="card">
+    <div class="card-title">订阅更新</div>
+    <div class="field">
+      <input id="subUrl" type="url" spellcheck="false" autocomplete="off" placeholder="https://example.com/clash.yaml">
+    </div>
+    <div class="btns">
+      <button id="btnUpdate" class="primary">保存并更新</button>
+      <button id="btnRemove">移除订阅</button>
+      <button id="btnRestart">重启核心</button>
+    </div>
+    <div class="msg" id="msg"></div>
+  </section>
+
+  <section class="card">
+    <div class="card-title">运行日志 <button id="btnLog" class="link">刷新日志</button></div>
+    <pre id="log">读取中…</pre>
+  </section>
+</div>
+<script>
+(function () {
+  var CTRL = '/data/adb/modules/ksu-tproxy/scripts/tproxy.sh';
+  var LOG = '/data/adb/ksu-tproxy/tproxy.log';
+  var busy = false;
+  var status = null;
+  var msgEl = document.getElementById('msg');
+
+  function hasKsu() {
+    return typeof window.ksu !== 'undefined' && window.ksu && typeof window.ksu.exec === 'function';
+  }
+
+  function ksuExec(cmd) {
+    return new Promise(function (resolve, reject) {
+      if (!hasKsu()) { reject(new Error('请通过 KernelSU WebUI 打开此页面')); return; }
+      var name = '__ksu_cb_' + Date.now() + '_' + Math.floor(Math.random() * 1e6);
+      window[name] = function (errno, stdout, stderr) {
+        try { delete window[name]; } catch (e) {}
+        resolve({ errno: errno, stdout: stdout || '', stderr: stderr || '' });
+      };
+      try { window.ksu.exec(cmd, '{}', name); }
+      catch (e) { reject(e); }
+    });
+  }
+
+  function shQuote(s) {
+    return "'" + String(s).replace(/'/g, "'\\''") + "'";
+  }
+
+  function sleep(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
+
+  function setMsg(text, kind) {
+    msgEl.textContent = text || '';
+    msgEl.className = 'msg' + (kind ? ' ' + kind : '');
+  }
+
+  function fmtTime(epoch) {
+    if (!epoch) return '—';
+    var d = new Date(epoch * 1000);
+    if (isNaN(d.getTime())) return '—';
+    function p(n) { return n < 10 ? '0' + n : '' + n; }
+    return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()) + ' ' + p(d.getHours()) + ':' + p(d.getMinutes());
+  }
+
+  function paint() {
+    if (!status) return;
+    var disabled = !!status.disabled;
+    document.getElementById('enableSwitch').checked = !disabled;
+    document.getElementById('stDisabled').textContent = disabled ? '已停用' : '已启用';
+    document.getElementById('stService').textContent = status.service ? '运行中' : '未运行';
+    document.getElementById('stCore').textContent = status.core ? '运行中' : '未运行';
+    document.getElementById('stRules').textContent = status.rules ? '已加载' : '未加载';
+    var sourceText = status.source === 'subscription' ? '订阅配置' : status.source === 'flclash' ? 'FlClash 配置' : '无';
+    document.getElementById('stSource').textContent = sourceText;
+    document.getElementById('stTime').textContent = fmtTime(status.subscription_time);
+    document.getElementById('stUrl').textContent = status.subscription_url || '—';
+    var hint, cls;
+    if (disabled) { hint = '已停用，流量直连'; cls = 'bad'; }
+    else if (status.rules && status.core && status.service) { hint = '运行中，应用流量经代理核心转发'; cls = 'good'; }
+    else if (status.service) { hint = '服务启动中，等待核心与规则就绪'; cls = 'warn'; }
+    else { hint = '未运行'; cls = 'bad'; }
+    document.getElementById('switchHint').innerHTML = '<span class="dot ' + cls + '"></span>' + hint;
+    document.getElementById('topHint').textContent = hint;
+    if (!document.getElementById('subUrl').value && status.subscription_url) {
+      document.getElementById('subUrl').value = status.subscription_url;
+    }
+  }
+
+  async function loadStatus(silent) {
+    if (busy && silent) return;
+    try {
+      var r = await ksuExec('/system/bin/sh ' + CTRL + ' get-status');
+      if (r.errno !== 0) throw new Error(r.stderr || r.stdout || 'status failed');
+      var parsed = JSON.parse(r.stdout.trim().split('\n').pop());
+      status = parsed;
+      paint();
+    } catch (e) {
+      if (!silent) setMsg(String(e && e.message ? e.message : e), 'err');
+      document.getElementById('topHint').textContent = '读取状态失败：' + String(e && e.message ? e.message : e);
+    }
+  }
+
+  async function loadLog() {
+    try {
+      var r = await ksuExec('/system/bin/tail -n 80 ' + LOG);
+      document.getElementById('log').textContent = (r.stdout || r.stderr || '(空)').trim();
+    } catch (e) {
+      document.getElementById('log').textContent = String(e && e.message ? e.message : e);
+    }
+  }
+
+  function setBusy(v) {
+    busy = v;
+    ['enableSwitch','btnUpdate','btnRemove','btnRestart','btnRefresh','btnLog'].forEach(function (id) {
+      document.getElementById(id).disabled = v;
+    });
+  }
+
+  async function runOp(label, command, refreshDelays) {
+    if (busy) return;
+    setBusy(true);
+    setMsg(label + '中…', '');
+    try {
+      var r = await ksuExec(command);
+      var out = ((r.stdout || '') + (r.stderr || '')).trim();
+      if (r.errno !== 0) setMsg(out || (label + '失败，退出码 ' + r.errno), 'err');
+      else {
+        var first = out.split('\n').filter(function (x) { return x.trim(); }).pop() || (label + '完成');
+        setMsg(first.replace(/^OK\s*/, ''), 'ok');
+      }
+      var delays = refreshDelays || [1500, 4000];
+      for (var i = 0; i < delays.length; i++) {
+        await sleep(delays[i]);
+        await loadStatus(true);
+      }
+      await loadLog();
+    } catch (e) {
+      setMsg(String(e && e.message ? e.message : e), 'err');
+    } finally {
+      setBusy(false);
+      paint();
+    }
+  }
+
+  document.getElementById('btnRefresh').addEventListener('click', async function () {
+    setBusy(true);
+    await loadStatus(false);
+    await loadLog();
+    setBusy(false);
+    paint();
+  });
+
+  document.getElementById('btnLog').addEventListener('click', loadLog);
+
+  document.getElementById('enableSwitch').addEventListener('change', function (ev) {
+    var want = ev.target.checked;
+    ev.target.checked = !want;
+    runOp(want ? '启用' : '停用',
+      '/system/bin/sh ' + CTRL + ' ' + (want ? 'enable' : 'disable'),
+      [1200, 3000, 6000]);
+  });
+
+  document.getElementById('btnUpdate').addEventListener('click', function () {
+    var url = document.getElementById('subUrl').value.trim();
+    if (!/^https?:\/\//i.test(url)) { setMsg('请输入 http:// 或 https:// 开头的 Clash/mihomo YAML 订阅地址', 'err'); return; }
+    runOp('更新订阅', '/system/bin/sh ' + CTRL + ' update-subscription ' + shQuote(url), [2500, 5000, 8000]);
+  });
+
+  document.getElementById('btnRemove').addEventListener('click', function () {
+    if (!window.confirm('移除订阅并回退到 FlClash 配置？')) return;
+    runOp('移除订阅', '/system/bin/sh ' + CTRL + ' remove-subscription', [1500, 4000, 6000]);
+  });
+
+  document.getElementById('btnRestart').addEventListener('click', function () {
+    runOp('重启核心', '/system/bin/sh ' + CTRL + ' restart', [1500, 4000, 6000]);
+  });
+
+  (async function init() {
+    if (!hasKsu()) {
+      setMsg('未检测到 KernelSU WebUI 桥接（ksu.exec）。请在 KernelSU 管理器的模块 WebUI 中打开。', 'err');
+      document.getElementById('topHint').textContent = '需要 KernelSU WebUI';
+      return;
+    }
+    await loadStatus(false);
+    await loadLog();
+    setInterval(function () { if (!busy) loadStatus(true); }, 10000);
+  })();
+})();
+</script>
+</body>
+</html>

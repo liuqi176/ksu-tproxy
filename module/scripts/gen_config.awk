@@ -1,0 +1,112 @@
+# Rewrite a Clash/mihomo profile (FlClash generated or subscription YAML)
+# for the standalone ksu-tproxy core.
+# Usage: awk -f gen_config.awk source.yaml > config.yaml
+BEGIN {
+  in_dns = 0
+  in_tun = 0
+  dns_seen = 0
+  dns_listen = 0
+  tun_enable = 0
+
+  seen_mixed = 0
+  seen_socks = 0
+  seen_port = 0
+  seen_redir = 0
+  seen_tproxy = 0
+  seen_controller = 0
+  seen_mark = 0
+  seen_geoauto = 0
+}
+
+function emit_missing() {
+  if (!seen_mixed) print "mixed-port: 0"
+  if (!seen_socks) print "socks-port: 0"
+  if (!seen_port) print "port: 0"
+  if (!seen_redir) print "redir-port: 7892"
+  if (!seen_tproxy) print "tproxy-port: 7893"
+  if (!seen_controller) print "external-controller: 127.0.0.1:19097"
+  if (!seen_mark) print "routing-mark: 483"
+  if (!seen_geoauto) print "geo-auto-update: false"
+  if (!dns_seen) {
+    print ""
+    print "dns:"
+    print "  enable: true"
+    print "  listen: 127.0.0.1:1053"
+    print "  ipv6: false"
+    print "  enhanced-mode: fake-ip"
+    print "  fake-ip-range: 198.18.0.1/16"
+    print "  default-nameserver:"
+    print "    - 223.5.5.5"
+    print "    - 119.29.29.29"
+    print "  nameserver:"
+    print "    - 223.5.5.5"
+    print "    - 119.29.29.29"
+  }
+}
+
+/^dns:/ {
+  dns_seen = 1
+  in_dns = 1
+  in_tun = 0
+  print
+  next
+}
+
+in_dns {
+  if ($0 ~ /^[^[:space:]]/) {
+    if (!dns_listen) {
+      print "  listen: 127.0.0.1:1053"
+      dns_listen = 1
+    }
+    in_dns = 0
+    # fall through to the top-level rules below
+  } else {
+    if ($0 ~ /^[[:space:]]+listen:/) {
+      print "  listen: 127.0.0.1:1053"
+      dns_listen = 1
+      next
+    }
+    print
+    next
+  }
+}
+
+/^tun:/ {
+  in_tun = 1
+  print
+  next
+}
+
+in_tun {
+  if ($0 ~ /^[^[:space:]]/) {
+    if (!tun_enable) print "  enable: false"
+    in_tun = 0
+  } else {
+    if ($0 ~ /^[[:space:]]+enable:/) {
+      print "  enable: false"
+      tun_enable = 1
+      next
+    }
+    print
+    next
+  }
+}
+
+/^mixed-port:/ { print "mixed-port: 0"; seen_mixed = 1; next }
+/^socks-port:/ { print "socks-port: 0"; seen_socks = 1; next }
+/^port:/ { print "port: 0"; seen_port = 1; next }
+/^redir-port:/ { print "redir-port: 7892"; seen_redir = 1; next }
+/^tproxy-port:/ { print "tproxy-port: 7893"; seen_tproxy = 1; next }
+/^external-controller:/ { print "external-controller: 127.0.0.1:19097"; seen_controller = 1; next }
+/^routing-mark:/ { print "routing-mark: 483"; seen_mark = 1; next }
+/^geo-auto-update:/ { print "geo-auto-update: false"; seen_geoauto = 1; next }
+
+{
+  print
+}
+
+END {
+  if (in_dns && !dns_listen) print "  listen: 127.0.0.1:1053"
+  if (in_tun && !tun_enable) print "  enable: false"
+  emit_missing()
+}

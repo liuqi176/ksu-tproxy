@@ -1,0 +1,102 @@
+# ksu-tproxy
+
+KernelSU 透明代理模块 + KSU WebUI + COUI Android 控制 App。
+
+项目主页：https://github.com/liuqi176/ksu-tproxy
+
+## 组成
+
+- `module/`：KernelSU 模块（Android arm64-v8a）
+  - 内嵌 **mihomo v1.19.35**，由模块开机时拉起独立核心；
+  - TCP `REDIRECT :7892`、UDP `TPROXY :7893`、DNS `:1053`；`ip rule fwmark 0x1e2` → table `100`；
+  - 复用 `com.follow.clash` 的 `config.yaml` 作为默认配置，也支持模块自有订阅 `subscription.yaml`；
+  - 带 `webroot/index.html`，安装后在 KernelSU 管理器 / KSU WebUI 中打开；
+  - WebUI 可查看状态、启用/停用、更新/移除 Clash YAML 订阅、重启核心、查看日志。
+- `app/`：Android 控制 App（Jetpack Compose + **COUI 2.1.0**）
+  - 透明代理开关、状态、订阅更新/移除、重启核心、日志；
+  - 通过 `su -c` 调用 `/data/adb/modules/ksu-tproxy/scripts/tproxy.sh`；
+  - 首次操作时由 KernelSU 弹出 root 授权。
+
+## 功能与数据流
+
+| 流量 | 路径 |
+|---|---|
+| TCP（默认 UID 0–19999，排除 FlClash UID 10222 与 mihomo 自身 mark 0x1e3） | `nat OUTPUT` → `REDIRECT :7892` → mihomo redir |
+| UDP（同上） | `mangle OUTPUT` mark `0x1e2` → `ip rule fwmark 0x1e2 lookup 100` → table 100 `local default dev lo` → `mangle PREROUTING` TPROXY `:7893` |
+| DNS（TCP/UDP 53，覆盖 netd UID 0） | `nat OUTPUT` → `REDIRECT :1053` → mihomo fake-ip DNS；DNS 回复 `sport 1053` 与 mihomo 自身 mark `0x1e3` 做 RETURN 防回环 |
+| 私网 / 回环 / 组播 / 广播 | 各链 RETURN |
+| 应用 IPv6 | `ip6tables` REJECT，回退 IPv4（FlClash 配置默认 `ipv6: false`） |
+
+订阅更新流程：`curl -fsSL` 下载 → 检查 `proxies:` / `proxy-groups:` / `proxy-providers:` → `gen_config.awk` 强制端口、DNS、routing-mark、关闭 tun → `mihomo -t` 校验 → 原子替换并重启核心；失败保留旧配置。
+
+## 下载 / 安装
+
+### 模块
+
+- Release：https://github.com/liuqi176/ksu-tproxy/releases
+- 文件：`ksu-tproxy-v1.1.0.zip`
+- 安装：KernelSU 管理器 → 模块 → 从本地安装 → 选择 zip → 重启。
+- 重启后在 KernelSU 管理器模块页或 KSU WebUI App 打开「透明代理」WebUI。
+
+### 控制 App
+
+- 文件：`ksu-tproxy-control.apk`（debug 签名）
+- 安装：`adb install -r ksu-tproxy-control.apk` 或手机直接安装。
+- 首次操作请允许 KernelSU root 授权。
+
+## 模块命令
+
+```sh
+sh /data/adb/modules/ksu-tproxy/scripts/tproxy.sh get-status
+sh /data/adb/modules/ksu-tproxy/scripts/tproxy.sh enable
+sh /data/adb/modules/ksu-tproxy/scripts/tproxy.sh disable
+sh /data/adb/modules/ksu-tproxy/scripts/tproxy.sh restart
+sh /data/adb/modules/ksu-tproxy/scripts/tproxy.sh update-subscription 'https://example.com/clash.yaml'
+sh /data/adb/modules/ksu-tproxy/scripts/tproxy.sh remove-subscription
+```
+
+状态目录：`/data/adb/ksu-tproxy/`（`config.yaml`、`tproxy.log`、`subscription.yaml`、`subscription_url`、`subscription_time`）。
+
+## 构建
+
+### 模块
+
+```sh
+cd module
+./build.sh /tmp/ksu-tproxy-v1.1.0.zip
+```
+
+`build.sh` 需要 `wget`、`sha256sum`、`python3`；首次构建会下载 mihomo v1.19.35 Android arm64-v8a 并用固定 sha256 校验；zip 内含 `webroot/index.html`。
+
+### 控制 App
+
+要求：JDK 17、Android SDK Platform 37（COUI 2.1.0 的 AAR 要求 `compileSdk 37`）、Gradle wrapper 9.3.1；网络可访问 Google Maven / Maven Central（或使用镜像）。
+
+```sh
+cd app
+./gradlew :app:assembleDebug
+```
+
+产物：`app/build/outputs/apk/debug/app-debug.apk`。
+
+ARM64 主机上若 Android SDK 的 `aapt2` 不可执行，可传入自备 aapt2：
+
+```sh
+./gradlew :app:assembleDebug -Pandroid.aapt2FromMavenOverride=/path/to/aapt2
+```
+
+本仓库使用 AGP 9.1.1；为复用现有 `org.jetbrains.kotlin.android` 2.4.10 配置，`gradle.properties` 设置了 `android.builtInKotlin=false` 与 `android.newDsl=false`。
+
+## 致谢 / Third-Party
+
+感谢所有上游项目，完整列表、许可证和链接见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。特别感谢：
+
+- [MetaCubeX/mihomo](https://github.com/MetaCubeX/mihomo) — 内核级透明代理核心（GPL-3.0）。Releases 中的模块 zip 内含其 Android arm64-v8a 二进制 v1.19.35；对应源码见上游仓库。
+- [suqi8/coui](https://github.com/suqi8/coui) — 控制 App 的 ColorOS 风格 UI 组件库（Apache-2.0）。
+- [tiann/KernelSU](https://github.com/tiann/KernelSU) — 模块机制与 WebUI `ksu.exec` 接口（GPL-3.0）。
+- [FlClash](https://github.com/chen08209/FlClash) — 默认配置格式兼容来源（GPL-3.0）。
+- AndroidX / Jetpack Compose、Kotlin、Gradle、Android Gradle Plugin 以及 material-kolor。
+
+## 许可证
+
+本仓库代码以 **GPL-3.0** 发布，见 [LICENSE](LICENSE)。第三方组件遵守其各自许可证；mihomo 二进制为 GPL-3.0，源码见 https://github.com/MetaCubeX/mihomo 。
