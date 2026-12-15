@@ -91,12 +91,12 @@ ARM64 主机上若 Android SDK 的 `aapt2` 不可执行，可传入自备 aapt2�
 
 感谢所有上游项目，完整列表、许可证和链接见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。特别感谢：
 
-- [MetaCubeX/mihomo](https://github.com/MetaCubeX/mihomo) — 内核级透明代理核心（GPL-3.0）。Releases 中的模块 zip 内含其 Android arm64-v8a 二进制 v1.19.35；对应源码见上游仓库。
+- [MetaCubeX/mihomo](https://github.com/MetaCubeX/mihomo) — 内核级透明代理核心（MIT）。Releases 中的模块 zip 内含其 Android arm64-v8a 二进制 v1.19.35；对应源码见上游仓库。
 - [suqi8/coui](https://github.com/suqi8/coui) — 控制 App 的 ColorOS 风格 UI 组件库（Apache-2.0）。
 - [tiann/KernelSU](https://github.com/tiann/KernelSU) — 模块机制与 WebUI `ksu.exec` 接口（GPL-3.0）。
-- [FlClash](https://github.com/chen08209/FlClash) — 默认配置格式兼容来源（GPL-3.0）。
+- [FlClash](https://github.com/concord-net/FlClash) — 默认配置格式兼容来源（GPL-3.0）。
 - AndroidX / Jetpack Compose、Kotlin、Gradle、Android Gradle Plugin 以及 material-kolor。
 
 ## 许可证
 
-本仓库代码以 **GPL-3.0** 发布，见 [LICENSE](LICENSE)。第三方组件遵守其各自许可证；mihomo 二进制为 GPL-3.0，源码见 https://github.com/MetaCubeX/mihomo 。
+本仓库代码以 **GPL-3.0** 发布，见 [LICENSE](LICENSE)。第三方组件遵守其各自许可证；mihomo 二进制为 MIT 许可，源码见 https://github.com/MetaCubeX/mihomo 。
