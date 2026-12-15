@@ -100,3 +100,15 @@ ARM64 主机上若 Android SDK 的 `aapt2` 不可执行，可传入自备 aapt2�
 ## 许可证
 
 本仓库代码以 **GPL-3.0** 发布，见 [LICENSE](LICENSE)。第三方组件遵守其各自许可证；mihomo 二进制为 MIT 许可，源码见 https://github.com/MetaCubeX/mihomo 。
+
+## Changelog
+
+### v1.1.1
+- Fix `SIGBUS` crash in mihomo's GEOIP/GeoSite lookup when FlClash rewrites its config: geo databases are copied to a temporary file, verified, and atomically renamed instead of overwriting the mmap'd file in place.
+- Same atomic geo sync used by subscription validation.
+- Mobile data (cellular) routing verified with `routing-mark: 483` on `rmnet_data2`; default UID bypass and IPv6 fallback work on cellular networks.
+
+### v1.1.0
+- Add KSU WebUI (`webroot/index.html`): status, enable/disable, subscription update/remove, core restart, log.
+- Add subscription support (`/data/adb/ksu-tproxy/subscription.yaml`) with `mihomo -t` validation and FlClash fallback.
+- Add COUI Android control app.

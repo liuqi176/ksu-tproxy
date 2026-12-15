@@ -78,18 +78,19 @@ copy_geo_atomic() {
   _g_dst=$2
   [ -f "$_g_src" ] || return 0
   _g_tmp="${_g_dst}.tmp.$$"
+  _g_before=$($STAT -c '%s:%Y' "$_g_src" 2>/dev/null)
   cp "$_g_src" "$_g_tmp" 2>/dev/null || { rm -f "$_g_tmp"; return 0; }
-  _g_stat1=$($STAT -c '%s:%Y' "$_g_src" 2>/dev/null)
-  _g_stat2=$($STAT -c '%s:%Y' "$_g_src" 2>/dev/null)
-  if [ "$_g_stat1" != "$_g_stat2" ]; then
+  _g_after=$($STAT -c '%s:%Y' "$_g_src" 2>/dev/null)
+  if [ -z "$_g_before" ] || [ "$_g_before" != "$_g_after" ]; then
     rm -f "$_g_tmp"
     return 0
   fi
+  _g_src_size=${_g_before%%:*}
   _g_size=$($STAT -c '%s' "$_g_tmp" 2>/dev/null)
   case "${_g_size:-0}" in
     ''|*[!0-9]*) rm -f "$_g_tmp"; return 0 ;;
   esac
-  if [ "$_g_size" -lt 100000 ]; then
+  if [ "${_g_size}" -lt 100000 ] || [ "$_g_size" != "$_g_src_size" ]; then
     rm -f "$_g_tmp"
     return 0
   fi
@@ -249,9 +250,9 @@ fetch_subscription() {
   _url=$1
   _out=$2
   if [ -x /system/bin/curl ]; then
-    /system/bin/curl -fsSL --connect-timeout 15 --max-time 90 --retry 2 -A "ksu-tproxy/1.1.1" -o "$_out" "$_url"
+    /system/bin/curl -fsSL --connect-timeout 15 --max-time 90 --retry 2 -A "ksu-tproxy/1.1.0" -o "$_out" "$_url"
   elif command -v curl >/dev/null 2>&1; then
-    curl -fsSL --connect-timeout 15 --max-time 90 --retry 2 -A "ksu-tproxy/1.1.1" -o "$_out" "$_url"
+    curl -fsSL --connect-timeout 15 --max-time 90 --retry 2 -A "ksu-tproxy/1.1.0" -o "$_out" "$_url"
   else
     return 127
   fi
@@ -288,7 +289,7 @@ update_subscription() {
     return 1
   fi
   for f in GEOIP.metadb GEOSITE.dat; do
-    [ -f "$GEODIR/$f" ] && cp -f "$GEODIR/$f" "$RUNDIR/$f" 2>/dev/null
+    copy_geo_atomic "$GEODIR/$f" "$RUNDIR/$f"
   done
   if ! $AWK -f "$MODDIR/scripts/gen_config.awk" "$_tmp" > "$_test" 2>"$RUNDIR/gen.log"; then
     echo "ERR 配置转换失败"

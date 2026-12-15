@@ -104,3 +104,10 @@ cd ksu-tproxy-src
 ```
 
 - `enable` 会移除 `disable` 标记并用 `setsid` 在后台拉起守护循环；`disable` 会写 `disable` 标记、杀掉守护循环、清 iptables/ip rule 并停核心，免重启即可切换。
+
+
+## v1.1.1
+
+- 修复 FlClash 更新配置时直接覆盖 `GEOIP.metadb` 导致 mihomo 内存映射文件 SIGBUS 崩溃：geo 数据先写临时文件、校验大小与源文件稳定后原子 rename。
+- 订阅校验同样使用原子 geo 同步。
+- 已验证移动数据（rmnet_data2，routing-mark 483）下模块工作正常。
