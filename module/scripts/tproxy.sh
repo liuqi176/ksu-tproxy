@@ -6,7 +6,7 @@
 #                                                    ip rule fwmark 0x1e2 -> table 100 (local default lo)
 #                                                    mangle PREROUTING TPROXY :7893 --> mihomo tproxy
 #   all processes except marked mihomo DNS --53--> nat OUTPUT REDIRECT :1053 --> mihomo DNS
-#   proxy core's own DNS sockets are marked 0x1e3 by mihomo routing-mark and return early.
+#   proxy core's own DNS sockets are marked 0x1000000 by mihomo routing-mark and return early.
 #   app IPv6 is rejected so it falls back to proxied IPv4 (FlClash profile has ipv6: false).
 set -u
 
@@ -32,7 +32,7 @@ TPROXY_PORT=7893
 DNS_PORT=1053
 UID_RANGE=${KSU_TP_UID_RANGE:-0-19999}
 MARK=0x1e2
-CORE_MARK=0x1e3
+CORE_MARK=0x1000000
 TABLE=100
 
 IPT=/system/bin/iptables
@@ -73,13 +73,36 @@ ports_ok() {
   return 0
 }
 
+copy_geo_atomic() {
+  _g_src=$1
+  _g_dst=$2
+  [ -f "$_g_src" ] || return 0
+  _g_tmp="${_g_dst}.tmp.$$"
+  cp "$_g_src" "$_g_tmp" 2>/dev/null || { rm -f "$_g_tmp"; return 0; }
+  _g_stat1=$($STAT -c '%s:%Y' "$_g_src" 2>/dev/null)
+  _g_stat2=$($STAT -c '%s:%Y' "$_g_src" 2>/dev/null)
+  if [ "$_g_stat1" != "$_g_stat2" ]; then
+    rm -f "$_g_tmp"
+    return 0
+  fi
+  _g_size=$($STAT -c '%s' "$_g_tmp" 2>/dev/null)
+  case "${_g_size:-0}" in
+    ''|*[!0-9]*) rm -f "$_g_tmp"; return 0 ;;
+  esac
+  if [ "$_g_size" -lt 100000 ]; then
+    rm -f "$_g_tmp"
+    return 0
+  fi
+  mv -f "$_g_tmp" "$_g_dst" 2>/dev/null || rm -f "$_g_tmp"
+}
+
 prepare_config() {
   src="${1:-}"
   [ -n "$src" ] && [ -f "$src" ] || return 1
   mkdir -p "$RUNDIR"
   for f in GEOIP.metadb GEOSITE.dat; do
     if [ -f "$GEODIR/$f" ]; then
-      cp -f "$GEODIR/$f" "$RUNDIR/$f" 2>/dev/null
+      copy_geo_atomic "$GEODIR/$f" "$RUNDIR/$f"
     fi
   done
   if ! $AWK -f "$MODDIR/scripts/gen_config.awk" "$src" > "$CONF_TMP" 2>"$RUNDIR/gen.log"; then
@@ -226,9 +249,9 @@ fetch_subscription() {
   _url=$1
   _out=$2
   if [ -x /system/bin/curl ]; then
-    /system/bin/curl -fsSL --connect-timeout 15 --max-time 90 --retry 2 -A "ksu-tproxy/1.1.0" -o "$_out" "$_url"
+    /system/bin/curl -fsSL --connect-timeout 15 --max-time 90 --retry 2 -A "ksu-tproxy/1.1.1" -o "$_out" "$_url"
   elif command -v curl >/dev/null 2>&1; then
-    curl -fsSL --connect-timeout 15 --max-time 90 --retry 2 -A "ksu-tproxy/1.1.0" -o "$_out" "$_url"
+    curl -fsSL --connect-timeout 15 --max-time 90 --retry 2 -A "ksu-tproxy/1.1.1" -o "$_out" "$_url"
   else
     return 127
   fi

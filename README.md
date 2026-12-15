@@ -21,20 +21,20 @@ KernelSU 透明代理模块 + KSU WebUI + COUI Android 控制 App。
 
 | 流量 | 路径 |
 |---|---|
-| TCP（默认 UID 0–19999，排除 FlClash UID 10222 与 mihomo 自身 mark 0x1e3） | `nat OUTPUT` → `REDIRECT :7892` → mihomo redir |
+| TCP（默认 UID 0–19999，排除 FlClash UID 10222 与 mihomo 自身 mark 0x1000000） | `nat OUTPUT` → `REDIRECT :7892` → mihomo redir |
 | UDP（同上） | `mangle OUTPUT` mark `0x1e2` → `ip rule fwmark 0x1e2 lookup 100` → table 100 `local default dev lo` → `mangle PREROUTING` TPROXY `:7893` |
-| DNS（TCP/UDP 53，覆盖 netd UID 0） | `nat OUTPUT` → `REDIRECT :1053` → mihomo fake-ip DNS；DNS 回复 `sport 1053` 与 mihomo 自身 mark `0x1e3` 做 RETURN 防回环 |
+| DNS（TCP/UDP 53，覆盖 netd UID 0） | `nat OUTPUT` → `REDIRECT :1053` → mihomo fake-ip DNS；DNS 回复 `sport 1053` 与 mihomo 自身 mark `0x1000000` 做 RETURN 防回环 |
 | 私网 / 回环 / 组播 / 广播 | 各链 RETURN |
 | 应用 IPv6 | `ip6tables` REJECT，回退 IPv4（FlClash 配置默认 `ipv6: false`） |
 
-订阅更新流程：`curl -fsSL` 下载 → 检查 `proxies:` / `proxy-groups:` / `proxy-providers:` → `gen_config.awk` 强制端口、DNS、routing-mark、关闭 tun → `mihomo -t` 校验 → 原子替换并重启核心；失败保留旧配置。
+订阅更新流程：`curl -fsSL` 下载 → 检查 `proxies:` / `proxy-groups:` / `proxy-providers:` → `gen_config.awk` 强制端口、DNS、routing-mark 16777216、关闭 tun → `mihomo -t` 校验 → 原子替换并重启核心；失败保留旧配置。
 
 ## 下载 / 安装
 
 ### 模块
 
 - Release：https://github.com/liuqi176/ksu-tproxy/releases
-- 文件：`ksu-tproxy-v1.1.0.zip`
+- 文件：`ksu-tproxy-v1.1.1.zip`
 - 安装：KernelSU 管理器 → 模块 → 从本地安装 → 选择 zip → 重启。
 - 重启后在 KernelSU 管理器模块页或 KSU WebUI App 打开「透明代理」WebUI。
 
@@ -63,7 +63,7 @@ sh /data/adb/modules/ksu-tproxy/scripts/tproxy.sh remove-subscription
 
 ```sh
 cd module
-./build.sh /tmp/ksu-tproxy-v1.1.0.zip
+./build.sh /tmp/ksu-tproxy-v1.1.1.zip
 ```
 
 `build.sh` 需要 `wget`、`sha256sum`、`python3`；首次构建会下载 mihomo v1.19.35 Android arm64-v8a 并用固定 sha256 校验；zip 内含 `webroot/index.html`。

@@ -17,7 +17,7 @@
 | TCP（`uidrange 0-19999`，去掉 FlClash UID 与 mihomo 自己） | `nat OUTPUT` → `REDIRECT :7892` → mihomo redir |
 | UDP（同上） | `mangle OUTPUT` 打 mark `0x1e2` → `ip rule fwmark 0x1e2 lookup 100`（table 100：`local 0.0.0.0/0 dev lo`）→ `mangle PREROUTING` TPROXY `:7893` |
 | DNS（53/tcp+udp，`uidrange 0-19999`） | `nat OUTPUT` → `REDIRECT :1053` → mihomo DNS（fake-ip）；netd（UID 0）也会被劫持 |
-| mihomo 自己的出站（含 DNS） | `routing-mark: 483` → socket mark `0x1e3`；各链首条 `-m mark --mark 0x1e3 -j RETURN`，防止回环 |
+| mihomo 自己的出站（含 DNS） | `routing-mark: 16777216` → socket mark `0x1000000`；各链首条 `-m mark --mark 0x1000000 -j RETURN`，防止回环 |
 | 私网 / 回环 / 组播 / 广播 | 各链直接 RETURN，直连 |
 | 应用 IPv6（`uidrange 0-19999`） | `ip6tables` REJECT，应用自动回退 IPv4（FlClash 配置 `ipv6: false`） |
 
@@ -69,7 +69,7 @@ su -c 'rm -f /data/adb/modules/ksu-tproxy/disable'
 
 - 只代理 IPv4。IPv6 被 REJECT 让应用回退 IPv4；需要 IPv6 代理时把 `scripts/tproxy.sh` 里的 IPv6 拒绝链改成 IPv6 TPROXY 规则（mihomo `tproxy-port` 同时支持 v6，并需 `ip -6 rule` / `route local ::/0 dev lo table 100`），同时把配置里的 `ipv6: false` 改掉。
 - 代理核心是独立 mihomo 实例（端口 7892/7893/1053），不会占用 FlClash 的 7890。FlClash 保持安装用于维护配置与订阅即可；同时开启 FlClash 的 VPN/TUN 会造成重复路由，建议关闭 FlClash 的 VPN 和系统代理，只让模块接管。
-- 默认 UID 范围 `0-19999`（root、netd、系统、用户 0 应用），排除 FlClash UID `10222`（安装时按目录自动解析）与 mihomo 自身（mark 0x1e3）。工作资料应用（`100000-199999`）不在此范围；要代理它们，修改 `scripts/tproxy.sh` 顶部 `UID_RANGE` 并让 owner 规则支持多段（新增 hook），或改成 `0-999999`（同时会包含系统隔离 UID）。
+- 默认 UID 范围 `0-19999`（root、netd、系统、用户 0 应用），排除 FlClash UID `10222`（安装时按目录自动解析）与 mihomo 自身（mark 0x1000000）。工作资料应用（`100000-199999`）不在此范围；要代理它们，修改 `scripts/tproxy.sh` 顶部 `UID_RANGE` 并让 owner 规则支持多段（新增 hook），或改成 `0-999999`（同时会包含系统隔离 UID）。
 - 配置里 `sniffer`、规则、DNS 沿用 FlClash 的 profile；`fake-ip` 需要 TCP/UDP 同时被接管。如果某个 app 被排除在 UID 范围之外，它通过 netd 解析到的 fake-ip 会连不上——这是 fake-ip 方案的固有限制，保持 UID 范围覆盖即可避免。
 - 改了 `scripts/tproxy.sh` 或 `scripts/gen_config.awk` 后需要把模块重新打包、覆盖安装并重启；只改 `/data/adb/ksu-tproxy/tproxy.log` 不需要。
 - 设备重启后 `/data/adb/ksu-tproxy/` 会保留（配置与日志）。
@@ -96,7 +96,7 @@ cd ksu-tproxy-src
 
 - WebUI 功能：显示模块开关/守护服务/核心/iptables 规则/配置来源/订阅时间；开关透明代理；输入订阅 URL 下载并校验；移除订阅（回退到 FlClash 配置）；重启核心；查看最近 80 行日志。
 - 订阅文件存于 `/data/adb/ksu-tproxy/subscription.yaml`，URL 存于 `subscription_url`，更新时间存于 `subscription_time`。存在订阅时优先于 FlClash 的 `config.yaml`；删除/移除后自动回退。
-- 订阅更新流程：`/system/bin/curl -fsSL` 下载到临时文件 → 检查是否包含 `proxies:` / `proxy-groups:` / `proxy-providers:` → `gen_config.awk` 改写（强制 mixed-port 0、redir 7892、tproxy 7893、dns listen 1053、routing-mark 483、tun 关闭；缺键自动补全）→ `mihomo -t` 校验通过后才替换正式订阅并重启核心；失败保留旧配置并返回错误文本。
+- 订阅更新流程：`/system/bin/curl -fsSL` 下载到临时文件 → 检查是否包含 `proxies:` / `proxy-groups:` / `proxy-providers:` → `gen_config.awk` 改写（强制 mixed-port 0、redir 7892、tproxy 7893、dns listen 1053、routing-mark 16777216、tun 关闭；缺键自动补全）→ `mihomo -t` 校验通过后才替换正式订阅并重启核心；失败保留旧配置并返回错误文本。
 - `get-status` 输出单行 JSON，WebUI 与独立 App 共用：
 
 ```json
