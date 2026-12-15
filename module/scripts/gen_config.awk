@@ -6,7 +6,9 @@ BEGIN {
   in_tun = 0
   dns_seen = 0
   dns_listen = 0
+  dns_indent = "  "
   tun_enable = 0
+  tun_indent = "  "
 
   seen_mixed = 0
   seen_socks = 0
@@ -48,6 +50,7 @@ function emit_missing() {
   dns_seen = 1
   in_dns = 1
   in_tun = 0
+  dns_indent = ""
   print
   next
 }
@@ -55,14 +58,18 @@ function emit_missing() {
 in_dns {
   if ($0 ~ /^[^[:space:]]/) {
     if (!dns_listen) {
-      print "  listen: 127.0.0.1:1053"
+      print (dns_indent == "" ? "  " : dns_indent) "listen: 127.0.0.1:1053"
       dns_listen = 1
     }
     in_dns = 0
     # fall through to the top-level rules below
   } else {
+    if (dns_indent == "" && $0 ~ /^[[:space:]]+[^[:space:]]/) {
+      match($0, /^[[:space:]]+/)
+      dns_indent = substr($0, 1, RLENGTH)
+    }
     if ($0 ~ /^[[:space:]]+listen:/) {
-      print "  listen: 127.0.0.1:1053"
+      print (dns_indent == "" ? "  " : dns_indent) "listen: 127.0.0.1:1053"
       dns_listen = 1
       next
     }
@@ -73,17 +80,22 @@ in_dns {
 
 /^tun:/ {
   in_tun = 1
+  tun_indent = ""
   print
   next
 }
 
 in_tun {
   if ($0 ~ /^[^[:space:]]/) {
-    if (!tun_enable) print "  enable: false"
+    if (!tun_enable) print (tun_indent == "" ? "  " : tun_indent) "enable: false"
     in_tun = 0
   } else {
+    if (tun_indent == "" && $0 ~ /^[[:space:]]+[^[:space:]]/) {
+      match($0, /^[[:space:]]+/)
+      tun_indent = substr($0, 1, RLENGTH)
+    }
     if ($0 ~ /^[[:space:]]+enable:/) {
-      print "  enable: false"
+      print (tun_indent == "" ? "  " : tun_indent) "enable: false"
       tun_enable = 1
       next
     }
@@ -106,7 +118,7 @@ in_tun {
 }
 
 END {
-  if (in_dns && !dns_listen) print "  listen: 127.0.0.1:1053"
-  if (in_tun && !tun_enable) print "  enable: false"
+  if (in_dns && !dns_listen) print (dns_indent == "" ? "  " : dns_indent) "listen: 127.0.0.1:1053"
+  if (in_tun && !tun_enable) print (tun_indent == "" ? "  " : tun_indent) "enable: false"
   emit_missing()
 }

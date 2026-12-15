@@ -250,9 +250,9 @@ fetch_subscription() {
   _url=$1
   _out=$2
   if [ -x /system/bin/curl ]; then
-    /system/bin/curl -fsSL --connect-timeout 15 --max-time 90 --retry 2 -A "ksu-tproxy/1.1.0" -o "$_out" "$_url"
+    /system/bin/curl -fsSL --connect-timeout 15 --max-time 90 --retry 2 -A "ClashMeta/1.19.35" -H "Accept: */*" -o "$_out" "$_url"
   elif command -v curl >/dev/null 2>&1; then
-    curl -fsSL --connect-timeout 15 --max-time 90 --retry 2 -A "ksu-tproxy/1.1.0" -o "$_out" "$_url"
+    curl -fsSL --connect-timeout 15 --max-time 90 --retry 2 -A "ClashMeta/1.19.35" -H "Accept: */*" -o "$_out" "$_url"
   else
     return 127
   fi

@@ -27,14 +27,14 @@ KernelSU 透明代理模块 + KSU WebUI + COUI Android 控制 App。
 | 私网 / 回环 / 组播 / 广播 | 各链 RETURN |
 | 应用 IPv6 | `ip6tables` REJECT，回退 IPv4（FlClash 配置默认 `ipv6: false`） |
 
-订阅更新流程：`curl -fsSL` 下载 → 检查 `proxies:` / `proxy-groups:` / `proxy-providers:` → `gen_config.awk` 强制端口、DNS、routing-mark 16777216、关闭 tun → `mihomo -t` 校验 → 原子替换并重启核心；失败保留旧配置。
+订阅更新流程：`curl -fsSL` 下载（UA `ClashMeta/1.19.35`）→ 检查 `proxies:` / `proxy-groups:` / `proxy-providers:` → `gen_config.awk` 强制端口、DNS、routing-mark 16777216、关闭 tun → `mihomo -t` 校验 → 原子替换并重启核心；失败保留旧配置。
 
 ## 下载 / 安装
 
 ### 模块
 
 - Release：https://github.com/liuqi176/ksu-tproxy/releases
-- 文件：`ksu-tproxy-v1.1.1.zip`
+- 文件：`ksu-tproxy-v1.1.2.zip`
 - 安装：KernelSU 管理器 → 模块 → 从本地安装 → 选择 zip → 重启。
 - 重启后在 KernelSU 管理器模块页或 KSU WebUI App 打开「透明代理」WebUI。
 
@@ -63,7 +63,7 @@ sh /data/adb/modules/ksu-tproxy/scripts/tproxy.sh remove-subscription
 
 ```sh
 cd module
-./build.sh /tmp/ksu-tproxy-v1.1.1.zip
+./build.sh /tmp/ksu-tproxy-v1.1.2.zip
 ```
 
 `build.sh` 需要 `wget`、`sha256sum`、`python3`；首次构建会下载 mihomo v1.19.35 Android arm64-v8a 并用固定 sha256 校验；zip 内含 `webroot/index.html`。
@@ -102,6 +102,11 @@ ARM64 主机上若 Android SDK 的 `aapt2` 不可执行，可传入自备 aapt2�
 本仓库代码以 **GPL-3.0** 发布，见 [LICENSE](LICENSE)。第三方组件遵守其各自许可证；mihomo 二进制为 MIT 许可，源码见 https://github.com/MetaCubeX/mihomo 。
 
 ## Changelog
+
+### v1.1.2
+- Subscription downloads now send the ClashMeta User-Agent (`ClashMeta/1.19.35`), so subscription endpoints return Clash YAML instead of raw VLESS base64.
+- `gen_config.awk` now detects the existing DNS/TUN child indentation and inserts `listen: 127.0.0.1:1053` / `enable: false` at the same level, fixing 4-space and 2-space subscription YAML alike.
+- Subscription update validated end-to-end on Android: download, YAML transform, `mihomo -t`, core restart, and rule application all pass.
 
 ### v1.1.1
 - Fix `SIGBUS` crash in mihomo's GEOIP/GeoSite lookup when FlClash rewrites its config: geo databases are copied to a temporary file, verified, and atomically renamed instead of overwriting the mmap'd file in place.
