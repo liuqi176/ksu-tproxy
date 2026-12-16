@@ -32,6 +32,7 @@ APP_LIST_FILE="$RUNDIR/apps_selected"
 APP_TMP_FILE="$RUNDIR/apps_selected.tmp"
 RULES_MODE_FILE="$RUNDIR/rules_mode"
 RULES_UIDS_FILE="$RUNDIR/rules_uids"
+RULES_UID_RANGES_FILE="$RUNDIR/rules_uid_ranges"
 RULES_STATE_FILE="$RUNDIR/rules.state"
 DEFAULT_SUB_INTERVAL=21600
 SUB_RETRY_DELAY=900
@@ -48,7 +49,6 @@ PIDFILE="$RUNDIR/mihomo.pid"
 REDIR_PORT=7892
 TPROXY_PORT=7893
 DNS_PORT=1053
-UID_RANGE=${KSU_TP_UID_RANGE:-0-19999}
 MARK=0x1e2
 CORE_MARK=0x1000000
 TABLE=100
@@ -681,9 +681,29 @@ rules_unlock() {
   rmdir "$RUNDIR/rules.lock" 2>/dev/null
 }
 
+uid_ranges() {
+  if [ -n "${KSU_TP_UID_RANGE:-}" ]; then
+    printf '%s\n' "$KSU_TP_UID_RANGE"
+    return 0
+  fi
+  _ranges="0-19999"
+  _users=$(/system/bin/pm list users 2>/dev/null | /system/bin/sed -n 's/.*UserInfo{\([0-9][0-9]*\):.*/\1/p')
+  for _uid in $_users; do
+    [ "$_uid" -eq 0 ] 2>/dev/null && continue
+    _base=$((_uid * 100000))
+    _ranges="$_ranges $((_base))-$((_base + 19999))"
+  done
+  printf '%s\n' "$_ranges"
+}
+
 cleanup_rules() {
   _pmode=$(cat "$RULES_MODE_FILE" 2>/dev/null)
   _puids=$(cat "$RULES_UIDS_FILE" 2>/dev/null)
+  _ranges=$(cat "$RULES_UID_RANGES_FILE" 2>/dev/null)
+  _cur_ranges=$(uid_ranges)
+  for _r in $_cur_ranges; do
+    case " $_ranges " in *" $_r "*) ;; *) _ranges="$_ranges $_r" ;; esac
+  done
   if [ "$_pmode" = "whitelist" ]; then
     for _u in $_puids; do
       while $IPT -t nat -D OUTPUT -p tcp -m owner --uid-owner "$_u" -j KSU_TPROXY_NAT 2>/dev/null; do :; done
@@ -698,12 +718,14 @@ cleanup_rules() {
       while $IPT -t mangle -D OUTPUT -p udp -m owner --uid-owner "$_u" -j RETURN 2>/dev/null; do :; done
     done
   fi
-  while $IPT -t nat -D OUTPUT -p udp --dport 53 -m owner --uid-owner "$UID_RANGE" -j KSU_TPROXY_DNS 2>/dev/null; do :; done
-  while $IPT -t nat -D OUTPUT -p tcp --dport 53 -m owner --uid-owner "$UID_RANGE" -j KSU_TPROXY_DNS 2>/dev/null; do :; done
-  while $IPT -t nat -D OUTPUT -p tcp -m owner --uid-owner "$UID_RANGE" -j KSU_TPROXY_NAT 2>/dev/null; do :; done
-  while $IPT -t mangle -D OUTPUT -p udp -m owner --uid-owner "$UID_RANGE" -j KSU_TPROXY_MARK 2>/dev/null; do :; done
+  for _r in $_ranges; do
+    while $IPT -t nat -D OUTPUT -p udp --dport 53 -m owner --uid-owner "$_r" -j KSU_TPROXY_DNS 2>/dev/null; do :; done
+    while $IPT -t nat -D OUTPUT -p tcp --dport 53 -m owner --uid-owner "$_r" -j KSU_TPROXY_DNS 2>/dev/null; do :; done
+    while $IPT -t nat -D OUTPUT -p tcp -m owner --uid-owner "$_r" -j KSU_TPROXY_NAT 2>/dev/null; do :; done
+    while $IPT -t mangle -D OUTPUT -p udp -m owner --uid-owner "$_r" -j KSU_TPROXY_MARK 2>/dev/null; do :; done
+    while $IPT6 -t filter -D OUTPUT -m owner --uid-owner "$_r" -j KSU_TPROXY_V6 2>/dev/null; do :; done
+  done
   while $IPT -t mangle -D PREROUTING -p udp -m mark --mark "$MARK" -j KSU_TPROXY_UDP 2>/dev/null; do :; done
-  while $IPT6 -t filter -D OUTPUT -m owner --uid-owner "$UID_RANGE" -j KSU_TPROXY_V6 2>/dev/null; do :; done
 
   for ch in KSU_TPROXY_DNS KSU_TPROXY_NAT; do
     $IPT -t nat -F "$ch" 2>/dev/null
@@ -718,7 +740,7 @@ cleanup_rules() {
 
   while $IP rule del fwmark "$MARK" lookup "$TABLE" 2>/dev/null; do :; done
   while $IP route del local 0.0.0.0/0 dev lo table "$TABLE" 2>/dev/null; do :; done
-  rm -f "$RULES_MODE_FILE" "$RULES_UIDS_FILE"
+  rm -f "$RULES_MODE_FILE" "$RULES_UIDS_FILE" "$RULES_UID_RANGES_FILE"
   printf '0\n' > "$RULES_STATE_FILE"
 }
 
@@ -728,6 +750,7 @@ apply_rules() {
   APP_UIDS=$(selected_app_uids)
   [ -n "$APP_UIDS" ] || APP_MODE=off
   mkdir -p "$RUNDIR"
+  _ranges=$(uid_ranges)
 
   $IPT -t nat -N KSU_TPROXY_DNS 2>/dev/null
   $IPT -t nat -F KSU_TPROXY_DNS
@@ -756,9 +779,11 @@ apply_rules() {
     done
   else
     # Order after the three inserts: UDP53, TCP53, app TCP chain.
-    $IPT -t nat -I OUTPUT 1 -p tcp -m owner --uid-owner "$UID_RANGE" -j KSU_TPROXY_NAT
-    $IPT -t nat -I OUTPUT 1 -p tcp --dport 53 -m owner --uid-owner "$UID_RANGE" -j KSU_TPROXY_DNS
-    $IPT -t nat -I OUTPUT 1 -p udp --dport 53 -m owner --uid-owner "$UID_RANGE" -j KSU_TPROXY_DNS
+    for _r in $_ranges; do
+      $IPT -t nat -I OUTPUT 1 -p tcp -m owner --uid-owner "$_r" -j KSU_TPROXY_NAT
+      $IPT -t nat -I OUTPUT 1 -p tcp --dport 53 -m owner --uid-owner "$_r" -j KSU_TPROXY_DNS
+      $IPT -t nat -I OUTPUT 1 -p udp --dport 53 -m owner --uid-owner "$_r" -j KSU_TPROXY_DNS
+    done
     if [ "$APP_MODE" = "blacklist" ]; then
       for u in $APP_UIDS; do
         $IPT -t nat -I OUTPUT 1 -m owner --uid-owner "$u" -j RETURN
@@ -786,7 +811,9 @@ apply_rules() {
       $IPT -t mangle -I OUTPUT 1 -p udp -m owner --uid-owner "$u" -j KSU_TPROXY_MARK
     done
   else
-    $IPT -t mangle -I OUTPUT 1 -p udp -m owner --uid-owner "$UID_RANGE" -j KSU_TPROXY_MARK
+    for _r in $_ranges; do
+      $IPT -t mangle -I OUTPUT 1 -p udp -m owner --uid-owner "$_r" -j KSU_TPROXY_MARK
+    done
     if [ "$APP_MODE" = "blacklist" ]; then
       for u in $APP_UIDS; do
         $IPT -t mangle -I OUTPUT 1 -p udp -m owner --uid-owner "$u" -j RETURN
@@ -815,13 +842,16 @@ apply_rules() {
       $IPT6 -t filter -I OUTPUT 1 -m owner --uid-owner "$u" -j KSU_TPROXY_V6
     done
   else
-    $IPT6 -t filter -I OUTPUT 1 -m owner --uid-owner "$UID_RANGE" -j KSU_TPROXY_V6
+    for _r in $_ranges; do
+      $IPT6 -t filter -I OUTPUT 1 -m owner --uid-owner "$_r" -j KSU_TPROXY_V6
+    done
   fi
 
   $IP rule add fwmark "$MARK" lookup "$TABLE" pref 100
   $IP route replace local 0.0.0.0/0 dev lo table "$TABLE"
   printf '%s\n' "$APP_MODE" > "$RULES_MODE_FILE"
   printf '%s\n' "$APP_UIDS" > "$RULES_UIDS_FILE"
+  printf '%s\n' "$_ranges" > "$RULES_UID_RANGES_FILE"
   printf '1\n' > "$RULES_STATE_FILE"
 }
 
@@ -836,6 +866,7 @@ rules_present() {
 
   _all=$($IPTSAVE 2>/dev/null)
   _all6=$($IP6TSAVE 2>/dev/null)
+  _ranges=$(uid_ranges)
   if [ "$_amode" = "whitelist" ]; then
     for _u in $_auids; do
       case "$_all" in
@@ -860,26 +891,28 @@ rules_present() {
       esac
     done
   else
-    case "$_all" in
-      *"-A OUTPUT -p tcp -m owner --uid-owner $UID_RANGE -j KSU_TPROXY_NAT"*) ;;
-      *) return 1 ;;
-    esac
-    case "$_all" in
-      *"-A OUTPUT -p udp -m udp --dport 53 -m owner --uid-owner $UID_RANGE -j KSU_TPROXY_DNS"*) ;;
-      *) return 1 ;;
-    esac
-    case "$_all" in
-      *"-A OUTPUT -p tcp -m tcp --dport 53 -m owner --uid-owner $UID_RANGE -j KSU_TPROXY_DNS"*) ;;
-      *) return 1 ;;
-    esac
-    case "$_all" in
-      *"-A OUTPUT -p udp -m owner --uid-owner $UID_RANGE -j KSU_TPROXY_MARK"*) ;;
-      *) return 1 ;;
-    esac
-    case "$_all6" in
-      *"-A OUTPUT -m owner --uid-owner $UID_RANGE -j KSU_TPROXY_V6"*) ;;
-      *) return 1 ;;
-    esac
+    for _r in $_ranges; do
+      case "$_all" in
+        *"-A OUTPUT -p tcp -m owner --uid-owner $_r -j KSU_TPROXY_NAT"*) ;;
+        *) return 1 ;;
+      esac
+      case "$_all" in
+        *"-A OUTPUT -p udp -m udp --dport 53 -m owner --uid-owner $_r -j KSU_TPROXY_DNS"*) ;;
+        *) return 1 ;;
+      esac
+      case "$_all" in
+        *"-A OUTPUT -p tcp -m tcp --dport 53 -m owner --uid-owner $_r -j KSU_TPROXY_DNS"*) ;;
+        *) return 1 ;;
+      esac
+      case "$_all" in
+        *"-A OUTPUT -p udp -m owner --uid-owner $_r -j KSU_TPROXY_MARK"*) ;;
+        *) return 1 ;;
+      esac
+      case "$_all6" in
+        *"-A OUTPUT -m owner --uid-owner $_r -j KSU_TPROXY_V6"*) ;;
+        *) return 1 ;;
+      esac
+    done
     if [ "$_amode" = "blacklist" ]; then
       for _u in $_auids; do
         case "$_all" in

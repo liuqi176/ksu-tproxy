@@ -105,11 +105,15 @@ private data class AppEntry(
     val packageName: String,
     val uid: String,
     val label: String,
-)
+) {
+    val key: String get() = "$packageName|$uid"
+}
 
 private object AppListCache {
     @Volatile
     var apps: List<AppEntry>? = null
+    @Volatile
+    var includeSystem: Boolean = false
     val labels = ConcurrentHashMap<String, String>()
 }
 
@@ -125,26 +129,47 @@ private fun parseAppFilter(raw: String): Pair<String, Map<String, String>> {
         for (i in 0 until apps.length()) {
             val parts = apps.optString(i).split("|", limit = 2)
             if (parts.size == 2 && parts[0].isNotBlank() && parts[1].all { it.isDigit() }) {
-                selected[parts[0]] = parts[1]
+                selected["${parts[0]}|${parts[1]}"] = parts[1]
             }
         }
     }
     return mode to selected
 }
 
-private fun loadInstalledAppEntries(context: Context): List<AppEntry> {
-    AppListCache.apps?.let { return it }
-    val pm = context.packageManager
+private fun loadInstalledAppEntries(context: Context, includeSystem: Boolean): List<AppEntry> {
+    AppListCache.apps?.let { if (AppListCache.includeSystem == includeSystem) return it }
     val result = ArrayList<AppEntry>()
-    try {
-        for (app in pm.getInstalledApplications(0)) {
-            if (app.flags and ApplicationInfo.FLAG_SYSTEM != 0) continue
-            if (app.uid <= 0 || app.uid >= 20000) continue
-            result.add(AppEntry(app.packageName, app.uid.toString(), app.packageName))
+    val (code, out) = RootShell.exec(
+        "/system/bin/pm list packages " + (if (includeSystem) "" else "-3 ") + "-U",
+        25,
+    )
+    if (code == 0) {
+        val seen = HashSet<String>()
+        val pattern = Regex("^package:(\\S+)\\s+uid:(\\S+)")
+        for (line in out.lineSequence()) {
+            val m = pattern.find(line.trim()) ?: continue
+            val pkg = m.groupValues[1]
+            for (uidPart in m.groupValues[2].split(',')) {
+                if (uidPart.isEmpty() || !uidPart.all { it.isDigit() }) continue
+                val uid = uidPart.toLongOrNull() ?: continue
+                if (uid <= 0L) continue
+                val key = "$pkg|$uidPart"
+                if (seen.add(key)) result.add(AppEntry(pkg, uidPart, pkg))
+            }
         }
-    } catch (_: Exception) {
+    } else {
+        try {
+            val pm = context.packageManager
+            for (app in pm.getInstalledApplications(0)) {
+                if (!includeSystem && app.flags and ApplicationInfo.FLAG_SYSTEM != 0) continue
+                if (app.uid <= 0) continue
+                result.add(AppEntry(app.packageName, app.uid.toString(), app.packageName))
+            }
+        } catch (_: Exception) {
+        }
     }
-    result.sortBy { it.packageName }
+    result.sortWith(compareBy<AppEntry> { it.packageName }.thenBy { it.uid.toLongOrNull() ?: 0L })
+    AppListCache.includeSystem = includeSystem
     AppListCache.apps = result
     return result
 }
@@ -157,6 +182,7 @@ private fun AppFilterScreen(onBack: () -> Unit) {
     var apps by remember { mutableStateOf<List<AppEntry>>(emptyList()) }
     val selected = remember { mutableStateMapOf<String, String>() }
     var query by remember { mutableStateOf("") }
+    var showSystem by rememberSaveable { mutableStateOf(false) }
     var loading by remember { mutableStateOf(true) }
     var busy by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf("") }
@@ -174,22 +200,36 @@ private fun AppFilterScreen(onBack: () -> Unit) {
             selected.clear()
             selected.putAll(filter.second)
             val cached = AppListCache.apps
-            if (!forceApps && cached != null) {
+            if (!forceApps && cached != null && AppListCache.includeSystem == showSystem) {
                 apps = cached
                 loading = false
                 return@launch
             }
             if (forceApps) AppListCache.apps = null
-            val installed = withContext(Dispatchers.IO) { loadInstalledAppEntries(context) }
+            val installed = withContext(Dispatchers.IO) { loadInstalledAppEntries(context, showSystem) }
             apps = installed
             loading = false
+        }
+    }
+
+    fun reloadAppsForSystem(includeSystem: Boolean) {
+        if (busy || loading) return
+        loading = true
+        message = ""
+        AppListCache.apps = null
+        scope.launch {
+            try {
+                apps = withContext(Dispatchers.IO) { loadInstalledAppEntries(context, includeSystem) }
+            } finally {
+                loading = false
+            }
         }
     }
 
     fun save() {
         if (busy) return
         val targetMode = if (selected.isEmpty()) "off" else mode
-        val lines = selected.entries.joinToString("\n") { "${it.key}|${it.value}" }
+        val lines = selected.keys.joinToString("\n")
         val cmd = "cat > /data/adb/ksu-tproxy/apps_selected.tmp <<'__KSU_APP_LIST__'\n$lines\n__KSU_APP_LIST__\n/system/bin/sh $CTRL set-app-filter $targetMode"
         busy = true
         message = "保存中…"
@@ -313,11 +353,31 @@ private fun AppFilterScreen(onBack: () -> Unit) {
                     )
                     Row(
                         modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = "显示系统应用（含分身/多开实例）",
+                            style = COUITheme.textStyles.bodyS,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Checkbox(
+                            state = ToggleableState(showSystem),
+                            onClick = {
+                                if (!busy && !loading) {
+                                    val next = !showSystem
+                                    showSystem = next
+                                    reloadAppsForSystem(next)
+                                }
+                            },
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         Button(
                             onClick = {
-                                filtered.forEach { selected[it.packageName] = it.uid }
+                                filtered.forEach { selected[it.key] = it.uid }
                             },
                             enabled = !busy && !loading,
                             modifier = Modifier.weight(1f),
@@ -342,7 +402,7 @@ private fun AppFilterScreen(onBack: () -> Unit) {
                     }
                     if (!loading) {
                         Text(
-                            text = "已读取 ${apps.size} 个第三方应用，勾选 ${selected.size} 个",
+                            text = "已读取 ${apps.size} 个应用实例，勾选 ${selected.size} 个",
                             style = COUITheme.textStyles.caption,
                             color = COUITheme.colorScheme.labelSecondary,
                         )
@@ -363,12 +423,12 @@ private fun AppFilterScreen(onBack: () -> Unit) {
                         .fillMaxWidth(),
                     verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
-                    items(filtered, key = { it.packageName }) { app ->
-                        val checked = selected.containsKey(app.packageName)
-                        var label by remember(app.packageName) {
+                    items(filtered, key = { it.key }) { app ->
+                        val checked = selected.containsKey(app.key)
+                        var label by remember(app.key) {
                             mutableStateOf(AppListCache.labels[app.packageName] ?: app.packageName)
                         }
-                        LaunchedEffect(app.packageName) {
+                        LaunchedEffect(app.key) {
                             val cached = AppListCache.labels[app.packageName]
                             if (cached != null) {
                                 label = cached
@@ -390,8 +450,8 @@ private fun AppFilterScreen(onBack: () -> Unit) {
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clickable(enabled = !busy) {
-                                    if (checked) selected.remove(app.packageName)
-                                    else selected[app.packageName] = app.uid
+                                    if (checked) selected.remove(app.key)
+                                    else selected[app.key] = app.uid
                                 }
                                 .padding(vertical = 4.dp),
                             verticalAlignment = Alignment.CenterVertically,
@@ -399,8 +459,8 @@ private fun AppFilterScreen(onBack: () -> Unit) {
                             Checkbox(
                                 state = ToggleableState(checked),
                                 onClick = {
-                                    if (checked) selected.remove(app.packageName)
-                                    else selected[app.packageName] = app.uid
+                                    if (checked) selected.remove(app.key)
+                                    else selected[app.key] = app.uid
                                 },
                             )
                             Column(
@@ -409,7 +469,7 @@ private fun AppFilterScreen(onBack: () -> Unit) {
                                     .padding(start = 10.dp),
                             ) {
                                 Text(
-                                    text = label,
+                                    text = if ((app.uid.toLongOrNull() ?: 0L) >= 100000L) "$label（分身）" else label,
                                     style = COUITheme.textStyles.bodyS,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,

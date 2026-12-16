@@ -347,7 +347,7 @@ pre{background:var(--code);border:1px solid var(--line);border-radius:14px;paddi
       appFilterSelected = {};
       (j.apps || []).forEach(function (item) {
         var parts = String(item).split('|');
-        if (parts.length === 2 && /^\d+$/.test(parts[1])) appFilterSelected[parts[0]] = parts[1];
+        if (parts.length === 2 && /^\d+$/.test(parts[1]) && Number(parts[1]) > 0) appFilterSelected[item] = parts[1];
       });
       setAppModeRadio(appFilterMode);
       if (appRows.length) syncAppChecks();
@@ -359,7 +359,7 @@ pre{background:var(--code);border:1px solid var(--line);border-radius:14px;paddi
 
   function updateAppCount(filteredCount) {
     var selected = Object.keys(appFilterSelected).length;
-    var text = '已读取 ' + installedApps.length + ' 个应用';
+    var text = '已读取 ' + installedApps.length + ' 个应用实例';
     if (filteredCount !== undefined) text += '，当前显示 ' + filteredCount + ' 个';
     text += '，已勾选 ' + selected + ' 个。';
     if (!Object.keys(appLabels).length) text += ' 可用搜索框按包名或 UID 筛选。';
@@ -383,7 +383,7 @@ pre{background:var(--code);border:1px solid var(--line);border-radius:14px;paddi
   function syncAppChecks() {
     for (var i = 0; i < appRows.length; i++) {
       var item = appRows[i];
-      item.cb.checked = !!appFilterSelected[item.app.package];
+      item.cb.checked = !!appFilterSelected[item.app.key];
     }
     updateAppCount(currentFilteredApps.length);
     updateAppHint();
@@ -425,7 +425,8 @@ pre{background:var(--code);border:1px solid var(--line);border-radius:14px;paddi
       row.className = 'app-row';
       var cb = document.createElement('input');
       cb.type = 'checkbox';
-      cb.checked = !!appFilterSelected[a.package];
+      cb.checked = !!appFilterSelected[a.key];
+      cb.setAttribute('data-key', a.key);
       cb.setAttribute('data-pkg', a.package);
       cb.setAttribute('data-uid', a.uid);
       var info = document.createElement('div');
@@ -474,18 +475,27 @@ pre{background:var(--code);border:1px solid var(--line);border-radius:14px;paddi
       var m = /^package:(\S+)\s+uid:(\S+)/.exec(line.trim());
       if (!m) return;
       var pkg = m[1];
-      var uidPart = m[2].split(',')[0];
-      if (!/^\d+$/.test(uidPart)) return;
-      var uid = Number(uidPart);
-      if (uid <= 0 || uid >= 20000) return;
-      if (seen[pkg]) return;
-      seen[pkg] = true;
-      list.push({package: pkg, uid: String(uid), label: appLabels[pkg] || pkg});
+      m[2].split(',').forEach(function (uidPart) {
+        if (!/^\d+$/.test(uidPart)) return;
+        var uid = Number(uidPart);
+        if (uid <= 0) return;
+        var key = pkg + '|' + uidPart;
+        if (seen[key]) return;
+        seen[key] = true;
+        var baseLabel = appLabels[pkg] || pkg;
+        list.push({
+          package: pkg,
+          uid: uidPart,
+          key: key,
+          label: uid >= 100000 ? baseLabel + '（分身）' : baseLabel
+        });
+      });
     });
     list.sort(function (a, b) {
       var an = a.label.toLowerCase(), bn = b.label.toLowerCase();
       if (an < bn) return -1;
       if (an > bn) return 1;
+      if (a.uid !== b.uid) return Number(a.uid) - Number(b.uid);
       return a.package < b.package ? -1 : 1;
     });
     installedApps = list;
@@ -537,9 +547,7 @@ pre{background:var(--code);border:1px solid var(--line);border-radius:14px;paddi
     if (busy) return;
     var mode = getAppModeRadio();
     if (Object.keys(appFilterSelected).length === 0) mode = 'off';
-    var lines = Object.keys(appFilterSelected).map(function (pkg) {
-      return pkg + '|' + appFilterSelected[pkg];
-    });
+    var lines = Object.keys(appFilterSelected);
     var content = lines.join('\n');
     var cmd = "cat > /data/adb/ksu-tproxy/apps_selected.tmp <<'__KSU_APP_LIST__'\n" + content +
       "\n__KSU_APP_LIST__\n/system/bin/sh " + CTRL + " set-app-filter " + mode;
@@ -783,17 +791,17 @@ pre{background:var(--code);border:1px solid var(--line);border-radius:14px;paddi
   document.getElementById('appList').addEventListener('change', function (ev) {
     var cb = ev.target;
     if (!cb || cb.type !== 'checkbox') return;
-    var pkg = cb.getAttribute('data-pkg');
-    if (!pkg) return;
-    if (cb.checked) appFilterSelected[pkg] = cb.getAttribute('data-uid') || '';
-    else delete appFilterSelected[pkg];
+    var key = cb.getAttribute('data-key');
+    if (!key) return;
+    if (cb.checked) appFilterSelected[key] = cb.getAttribute('data-uid') || '';
+    else delete appFilterSelected[key];
     updateAppHint();
     updateAppCount(currentFilteredApps.length);
   });
 
   document.getElementById('btnSelectAll').addEventListener('click', function () {
     currentFilteredApps.forEach(function (a) {
-      appFilterSelected[a.package] = a.uid;
+      appFilterSelected[a.key] = a.uid;
     });
     syncAppChecks();
   });

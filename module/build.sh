@@ -2,7 +2,7 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")" && pwd)"
-OUT="${1:-/sdcard/Download/DSH-Go/ksu-tproxy-v1.1.17.zip}"
+OUT="${1:-/sdcard/Download/DSH-Go/ksu-tproxy-v1.1.18.zip}"
 BIN="$ROOT/bin/mihomo"
 SHA="a0879a9cd81da58a2096ad1490c03091d1c8fb085358d69868271d96e9d0da38"
 
