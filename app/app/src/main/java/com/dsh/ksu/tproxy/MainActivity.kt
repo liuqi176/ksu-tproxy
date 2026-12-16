@@ -1,12 +1,16 @@
 package com.dsh.ksu.tproxy
 
+import android.content.Context
+import android.content.pm.ApplicationInfo
 import android.graphics.Color
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -14,6 +18,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
@@ -25,13 +31,17 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.suqi8.coui.kmp.basic.Button
 import io.github.suqi8.coui.kmp.basic.Card
 import io.github.suqi8.coui.kmp.basic.CardListGroup
+import io.github.suqi8.coui.kmp.basic.Checkbox
 import io.github.suqi8.coui.kmp.basic.Scaffold
 import io.github.suqi8.coui.kmp.basic.Text
 import io.github.suqi8.coui.kmp.basic.TextField
@@ -77,6 +87,305 @@ class MainActivity : ComponentActivity() {
             }
             COUITheme(controller = controller) {
                 ProxyScreen()
+            }
+        }
+    }
+}
+
+private data class AppEntry(
+    val packageName: String,
+    val uid: String,
+    val label: String,
+)
+
+private fun parseAppFilter(raw: String): Pair<String, Map<String, String>> {
+    val line = raw.lineSequence().map { it.trim() }
+        .lastOrNull { it.startsWith("{") && it.endsWith("}") }
+        ?: return "off" to emptyMap()
+    val json = JSONObject(line)
+    val mode = json.optString("mode", "off")
+    val selected = LinkedHashMap<String, String>()
+    val apps = json.optJSONArray("apps")
+    if (apps != null) {
+        for (i in 0 until apps.length()) {
+            val parts = apps.optString(i).split("|", limit = 2)
+            if (parts.size == 2 && parts[0].isNotBlank() && parts[1].all { it.isDigit() }) {
+                selected[parts[0]] = parts[1]
+            }
+        }
+    }
+    return mode to selected
+}
+
+private fun loadInstalledAppEntries(context: Context): List<AppEntry> {
+    val pm = context.packageManager
+    val result = ArrayList<AppEntry>()
+    try {
+        for (app in pm.getInstalledApplications(0)) {
+            if (app.flags and ApplicationInfo.FLAG_SYSTEM != 0) continue
+            if (app.uid <= 0 || app.uid >= 20000) continue
+            val label = try {
+                pm.getApplicationLabel(app).toString()
+            } catch (_: Exception) {
+                app.packageName
+            }
+            result.add(AppEntry(app.packageName, app.uid.toString(), label))
+        }
+    } catch (_: Exception) {
+    }
+    result.sortWith(compareBy({ it.label.lowercase() }, { it.packageName }))
+    return result
+}
+
+@Composable
+private fun AppFilterScreen(onBack: () -> Unit) {
+    val scope = rememberCoroutineScope()
+    val context = LocalContext.current
+    var mode by remember { mutableStateOf("off") }
+    var apps by remember { mutableStateOf<List<AppEntry>>(emptyList()) }
+    var selected by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
+    var query by remember { mutableStateOf("") }
+    var loading by remember { mutableStateOf(true) }
+    var busy by remember { mutableStateOf(false) }
+    var message by remember { mutableStateOf("") }
+
+    fun loadData() {
+        if (busy) return
+        scope.launch {
+            loading = true
+            message = ""
+            val filter = withContext(Dispatchers.IO) {
+                val (code, out) = RootShell.exec("/system/bin/sh $CTRL get-app-filter", 25)
+                if (code == 0) parseAppFilter(out) else "off" to emptyMap()
+            }
+            val installed = withContext(Dispatchers.IO) { loadInstalledAppEntries(context) }
+            mode = filter.first
+            selected = filter.second
+            apps = installed
+            loading = false
+        }
+    }
+
+    fun save() {
+        if (busy) return
+        val targetMode = if (selected.isEmpty()) "off" else mode
+        val lines = selected.entries.joinToString("\n") { "${it.key}|${it.value}" }
+        val cmd = "cat > /data/adb/ksu-tproxy/apps_selected.tmp <<'__KSU_APP_LIST__'\n$lines\n__KSU_APP_LIST__\n/system/bin/sh $CTRL set-app-filter $targetMode"
+        busy = true
+        message = "保存中…"
+        scope.launch {
+            val (code, out) = withContext(Dispatchers.IO) { RootShell.exec(cmd, 40) }
+            if (code == 0) {
+                message = out.lineSequence().map { it.trim() }
+                    .lastOrNull { it.isNotBlank() }?.removePrefix("OK ") ?: "已保存"
+                val filter = withContext(Dispatchers.IO) {
+                    val (c, o) = RootShell.exec("/system/bin/sh $CTRL get-app-filter", 25)
+                    if (c == 0) parseAppFilter(o) else mode to selected
+                }
+                mode = filter.first
+                selected = filter.second
+            } else {
+                message = out.lineSequence().map { it.trim() }
+                    .lastOrNull { it.isNotBlank() } ?: "保存失败（$code）"
+            }
+            busy = false
+        }
+    }
+
+    LaunchedEffect(Unit) { loadData() }
+    BackHandler(onBack = onBack)
+
+    val filtered = remember(apps, query) {
+        val q = query.trim().lowercase()
+        if (q.isEmpty()) apps else apps.filter {
+            it.label.lowercase().contains(q) ||
+                it.packageName.lowercase().contains(q) ||
+                it.uid.contains(q)
+        }
+    }
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = "应用代理",
+                subtitle = "黑名单 · 白名单 · 跟随订阅",
+            )
+        },
+    ) { padding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(padding)
+                .padding(horizontal = 16.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Button(onClick = onBack, modifier = Modifier.weight(1f)) { Text("返回") }
+                Button(
+                    onClick = { loadData() },
+                    enabled = !busy && !loading,
+                    modifier = Modifier.weight(1f),
+                ) { Text("刷新") }
+            }
+
+            Card {
+                Column(
+                    modifier = Modifier.padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        text = "模式",
+                        style = COUITheme.textStyles.bodyS,
+                        color = COUITheme.colorScheme.labelSecondary,
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Button(
+                            onClick = { mode = "off" },
+                            enabled = !busy && mode != "off",
+                            modifier = Modifier.weight(1f),
+                        ) { Text(if (mode == "off") "跟随 ✓" else "跟随") }
+                        Button(
+                            onClick = { mode = "blacklist" },
+                            enabled = !busy && mode != "blacklist",
+                            modifier = Modifier.weight(1f),
+                        ) { Text(if (mode == "blacklist") "黑名单 ✓" else "黑名单") }
+                        Button(
+                            onClick = { mode = "whitelist" },
+                            enabled = !busy && mode != "whitelist",
+                            modifier = Modifier.weight(1f),
+                        ) { Text(if (mode == "whitelist") "白名单 ✓" else "白名单") }
+                    }
+                    Text(
+                        text = when {
+                            selected.isEmpty() -> "未勾选应用：默认跟随订阅代理规则"
+                            mode == "blacklist" -> "黑名单：已选 ${selected.size} 个应用直连，其余跟随订阅规则"
+                            mode == "whitelist" -> "白名单：仅已选 ${selected.size} 个应用走代理，其余直连"
+                            else -> "跟随订阅规则；已勾选 ${selected.size} 个应用，切换黑白名单后生效"
+                        },
+                        style = COUITheme.textStyles.caption,
+                        color = COUITheme.colorScheme.labelSecondary,
+                    )
+                }
+            }
+
+            Card {
+                Column(
+                    modifier = Modifier.padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    TextField(
+                        value = query,
+                        onValueChange = { query = it },
+                        label = "搜索应用名、包名或 UID",
+                        singleLine = true,
+                        enabled = !busy,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Button(
+                            onClick = {
+                                filtered.forEach { selected = selected + (it.packageName to it.uid) }
+                            },
+                            enabled = !busy && !loading,
+                            modifier = Modifier.weight(1f),
+                        ) { Text("全选") }
+                        Button(
+                            onClick = { selected = emptyMap() },
+                            enabled = !busy && !loading,
+                            modifier = Modifier.weight(1f),
+                        ) { Text("清空") }
+                        Button(
+                            onClick = { save() },
+                            enabled = !busy && !loading,
+                            modifier = Modifier.weight(1f),
+                        ) { Text("保存并应用") }
+                    }
+                    if (message.isNotBlank()) {
+                        Text(
+                            text = message,
+                            style = COUITheme.textStyles.bodyS,
+                            color = COUITheme.colorScheme.labelSecondary,
+                        )
+                    }
+                    if (!loading) {
+                        Text(
+                            text = "已读取 ${apps.size} 个第三方应用，勾选 ${selected.size} 个",
+                            style = COUITheme.textStyles.caption,
+                            color = COUITheme.colorScheme.labelSecondary,
+                        )
+                    }
+                }
+            }
+
+            if (loading) {
+                Text(
+                    text = "读取应用列表中…",
+                    style = COUITheme.textStyles.bodyS,
+                    color = COUITheme.colorScheme.labelSecondary,
+                )
+            } else {
+                LazyColumn(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    items(filtered, key = { it.packageName }) { app ->
+                        val checked = selected.containsKey(app.packageName)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable(enabled = !busy) {
+                                    selected = if (checked) {
+                                        selected - app.packageName
+                                    } else {
+                                        selected + (app.packageName to app.uid)
+                                    }
+                                }
+                                .padding(vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Checkbox(
+                                state = ToggleableState(checked),
+                                onClick = {
+                                    selected = if (checked) {
+                                        selected - app.packageName
+                                    } else {
+                                        selected + (app.packageName to app.uid)
+                                    }
+                                },
+                            )
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .padding(start = 10.dp),
+                            ) {
+                                Text(
+                                    text = app.label,
+                                    style = COUITheme.textStyles.bodyS,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    text = "${app.packageName} · UID ${app.uid}",
+                                    style = COUITheme.textStyles.caption,
+                                    color = COUITheme.colorScheme.labelSecondary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                    }
+                }
             }
         }
     }
@@ -179,6 +488,7 @@ private fun ProxyScreen() {
     var subUrl by rememberSaveable { mutableStateOf("") }
     var message by remember { mutableStateOf("") }
     var logText by remember { mutableStateOf("") }
+    var showApps by rememberSaveable { mutableStateOf(false) }
 
     fun loadAll(showLog: Boolean = true) {
         scope.launch {
@@ -234,6 +544,11 @@ private fun ProxyScreen() {
             delay(5000)
             if (!busy) loadAll(false)
         }
+    }
+
+    if (showApps) {
+        AppFilterScreen(onBack = { showApps = false })
+        return
     }
 
     Scaffold(
@@ -356,6 +671,19 @@ private fun ProxyScreen() {
                             enabled = !busy && status.mode != "direct",
                             modifier = Modifier.weight(1f),
                         ) { Text(if (status.mode == "direct") "直连 ✓" else "直连") }
+                    }
+                }
+            }
+
+            PreferenceCategory(title = "应用代理")
+            Card {
+                CardListGroup {
+                    item {
+                        ArrowPreference(
+                            title = "应用代理控制",
+                            summary = "跟随订阅 / 黑名单 / 白名单",
+                            onClick = { showApps = true },
+                        )
                     }
                 }
             }

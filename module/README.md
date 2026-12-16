@@ -14,6 +14,7 @@ Releases：https://github.com/liuqi176/ksu-tproxy/releases
 - **app/**：Jetpack Compose + COUI 2.2.0 控制 App
   - 通过 `su -c` 调用 `/data/adb/modules/ksu-tproxy/scripts/tproxy.sh`
   - 控制中心磁贴：显示透明代理运行状态，点击切换启用/停用，长按打开 KSU WebUI 的透明代理页面
+  - 应用代理控制页：跟随订阅 / 黑名单 / 白名单，读取已安装第三方应用并保存规则
   - 首次使用请在 KernelSU 管理器 → 超级用户 中手动授予本应用 root
 
 ## 安装
