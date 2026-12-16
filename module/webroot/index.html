@@ -27,6 +27,7 @@ h1{font-size:30px;line-height:1.15;margin:0;font-weight:700;letter-spacing:.1px}
 .row{display:flex;align-items:center;justify-content:space-between;gap:12px}
 .title{font-size:15px;font-weight:650}
 .card-title{font-size:13px;font-weight:650;color:var(--sub);margin:2px 0 10px;display:flex;align-items:center;justify-content:space-between}
+.card-actions{display:inline-flex;align-items:center;gap:4px;flex:0 0 auto}
 .grid{display:grid;grid-template-columns:1fr;gap:1px;background:var(--line);border:1px solid var(--line);border-radius:14px;overflow:hidden;margin-top:12px}
 .kv{display:flex;justify-content:space-between;gap:12px;background:var(--card);padding:11px 13px;font-size:14px}
 .kv span:first-child{color:var(--sub);flex:0 0 auto}
@@ -41,6 +42,7 @@ button{font:inherit;border:0;border-radius:999px;padding:10px 16px;background:va
 button.primary{background:var(--accent);color:#fff}
 button.active{background:var(--accent-soft);color:var(--accent)}
 button.link{background:transparent;color:var(--accent);padding:3px 6px;font-size:12.5px}
+button.link.danger{color:var(--bad)}
 button:disabled{opacity:.45;cursor:default}
 .field{margin:2px 0 10px}
 input[type=url],input[type=search],select{font:inherit;font-size:14px;padding:11px 13px;border:1px solid transparent;border-radius:14px;background:var(--bg);color:var(--text);outline:none;max-width:100%}
@@ -150,8 +152,20 @@ pre{background:var(--code);border:1px solid var(--line);border-radius:14px;paddi
   </section>
 
   <section class="card">
-    <div class="card-title">运行日志 <button id="btnLog" class="link">刷新日志</button></div>
+    <div class="card-title">运行日志 <span class="card-actions"><button id="btnLog" class="link">刷新日志</button><button id="btnClearLog" class="link danger">清空日志</button></span></div>
+    <div class="app-meta" id="logInfo">读取日志信息中…</div>
     <pre id="log">读取中…</pre>
+    <div class="btns" style="margin-top:10px">
+      <select id="logInterval">
+        <option value="0">关闭日志定时清理</option>
+        <option value="21600">每 6 小时清理</option>
+        <option value="43200">每 12 小时清理</option>
+        <option value="86400" selected>每 24 小时清理</option>
+        <option value="604800">每 7 天清理</option>
+      </select>
+      <button id="btnSetLogInterval">设置定时清理</button>
+    </div>
+    <div class="msg" id="logMsg"></div>
   </section>
   </div>
 
@@ -230,6 +244,9 @@ pre{background:var(--code);border:1px solid var(--line);border-radius:14px;paddi
   var appRows = [];
   var appListSeq = 0;
   var appSearchTimer = 0;
+  var LOG_BREAK = '__KSU_LOG_BREAK__';
+  var lastLogSize = 0;
+  var logMsgEl = document.getElementById('logMsg');
 
   function hasKsu() {
     return typeof window.ksu !== 'undefined' && window.ksu && typeof window.ksu.exec === 'function';
@@ -266,6 +283,13 @@ pre{background:var(--code);border:1px solid var(--line);border-radius:14px;paddi
     if (isNaN(d.getTime())) return '—';
     function p(n) { return n < 10 ? '0' + n : '' + n; }
     return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()) + ' ' + p(d.getHours()) + ':' + p(d.getMinutes());
+  }
+
+  function fmtBytes(n) {
+    n = Number(n) || 0;
+    if (n < 1024) return n + ' B';
+    if (n < 1048576) return (n / 1024).toFixed(1) + ' KB';
+    return (n / 1048576).toFixed(2) + ' MB';
   }
 
   function intervalLabel(sec) {
@@ -340,6 +364,20 @@ pre{background:var(--code);border:1px solid var(--line);border-radius:14px;paddi
     text += '，已勾选 ' + selected + ' 个。';
     if (!Object.keys(appLabels).length) text += ' 可用搜索框按包名或 UID 筛选。';
     document.getElementById('appCount').textContent = text;
+  }
+
+  function updateLogInfo(size) {
+    if (size !== undefined) lastLogSize = Number(size) || 0;
+    var el = document.getElementById('logInfo');
+    if (!el) return;
+    var text = '日志 ' + fmtBytes(lastLogSize);
+    if (status) {
+      var li = Number(status.log_cleanup_interval) || 0;
+      var ln = Number(status.log_next_cleanup) || 0;
+      if (li > 0) text += ' · ' + intervalLabel(li) + '清理' + (ln ? '，下次 ' + fmtTime(ln) : '');
+      else text += ' · 定时清理已关闭';
+    }
+    el.textContent = text;
   }
 
   function syncAppChecks() {
@@ -554,7 +592,18 @@ pre{background:var(--code);border:1px solid var(--line);border-radius:14px;paddi
       opt.textContent = intervalLabel(interval);
       sel.appendChild(opt);
     }
-    if (sel) sel.value = val;
+    if (sel && document.activeElement !== sel) sel.value = val;
+    var logInterval = Number(status.log_cleanup_interval) || 0;
+    var logSel = document.getElementById('logInterval');
+    var logVal = String(logInterval);
+    if (logSel && !Array.prototype.some.call(logSel.options, function (o) { return o.value === logVal; })) {
+      var logOpt = document.createElement('option');
+      logOpt.value = logVal;
+      logOpt.textContent = intervalLabel(logInterval) + '清理';
+      logSel.appendChild(logOpt);
+    }
+    if (logSel && document.activeElement !== logSel) logSel.value = logVal;
+    updateLogInfo(lastLogSize);
     document.getElementById('stUrl').textContent = status.subscription_url || '—';
     var hint, cls;
     if (disabled) { hint = '已停用，流量直连'; cls = 'bad'; }
@@ -570,7 +619,6 @@ pre{background:var(--code);border:1px solid var(--line);border-radius:14px;paddi
   }
 
   async function loadStatus(silent) {
-    if (busy && silent) return;
     if (statusInFlight) return;
     statusInFlight = true;
     try {
@@ -593,8 +641,24 @@ pre{background:var(--code);border:1px solid var(--line);border-radius:14px;paddi
 
   async function loadLog() {
     try {
-      var r = await ksuExec('/system/bin/tail -n 80 ' + LOG);
-      document.getElementById('log').textContent = (r.stdout || r.stderr || '(空)').trim();
+      var cmd = '/system/bin/stat -c %s ' + LOG + ' 2>/dev/null || echo 0\n' +
+        'echo ' + LOG_BREAK + '\n' +
+        '/system/bin/tail -n 80 ' + LOG + ' 2>/dev/null';
+      var r = await ksuExec(cmd);
+      var out = r.stdout || '';
+      var idx = out.indexOf(LOG_BREAK);
+      var body = '';
+      if (idx >= 0) {
+        var head = out.slice(0, idx).trim();
+        if (/^\d+$/.test(head)) lastLogSize = Number(head);
+        body = out.slice(idx + LOG_BREAK.length).replace(/^\r?\n/, '');
+      } else {
+        body = out;
+      }
+      var logText = (body || '').trim();
+      if (!logText && r.stderr) logText = r.stderr.trim();
+      document.getElementById('log').textContent = logText || '(空)';
+      updateLogInfo(lastLogSize);
     } catch (e) {
       document.getElementById('log').textContent = String(e && e.message ? e.message : e);
     }
@@ -602,7 +666,7 @@ pre{background:var(--code);border:1px solid var(--line);border-radius:14px;paddi
 
   function setBusy(v) {
     busy = v;
-    ['enableSwitch','btnUpdate','btnRemove','btnRestart','btnRefresh','btnLog','btnSetInterval','subInterval','btnModeRule','btnModeGlobal','btnModeDirect','btnGrantApps','btnReloadApps','btnSelectAll','btnClearAll','btnSaveApps','appSearch','showSystem'].forEach(function (id) {
+    ['enableSwitch','btnUpdate','btnRemove','btnRestart','btnRefresh','btnLog','btnClearLog','btnSetInterval','subInterval','logInterval','btnSetLogInterval','btnModeRule','btnModeGlobal','btnModeDirect','btnGrantApps','btnReloadApps','btnSelectAll','btnClearAll','btnSaveApps','appSearch','showSystem'].forEach(function (id) {
       document.getElementById(id).disabled = v;
     });
   }
@@ -643,6 +707,15 @@ pre{background:var(--code);border:1px solid var(--line);border-radius:14px;paddi
   });
 
   document.getElementById('btnLog').addEventListener('click', loadLog);
+
+  document.getElementById('btnClearLog').addEventListener('click', function () {
+    runOp('清空日志', '/system/bin/sh ' + CTRL + ' clear-log', [300, 900], logMsgEl);
+  });
+
+  document.getElementById('btnSetLogInterval').addEventListener('click', function () {
+    var secs = document.getElementById('logInterval').value;
+    runOp('设置日志定时清理', '/system/bin/sh ' + CTRL + ' set-log-cleanup-interval ' + shQuote(secs), [500, 1200], logMsgEl);
+  });
 
   document.getElementById('enableSwitch').addEventListener('change', function (ev) {
     var want = ev.target.checked;

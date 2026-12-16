@@ -439,6 +439,9 @@ data class ProxyStatus(
     val mode: String = "rule",
     val subscriptionUrl: String = "",
     val subscriptionTime: Long = 0L,
+    val logCleanupInterval: Long = 0L,
+    val logLastCleanup: Long = 0L,
+    val logNextCleanup: Long = 0L,
 )
 
 internal object RootShell {
@@ -491,6 +494,9 @@ internal fun parseStatus(raw: String): ProxyStatus {
         mode = j.optString("mode", "rule"),
         subscriptionUrl = j.optString("subscription_url", ""),
         subscriptionTime = j.optLong("subscription_time", 0L),
+        logCleanupInterval = j.optLong("log_cleanup_interval", 0L),
+        logLastCleanup = j.optLong("log_last_cleanup", 0L),
+        logNextCleanup = j.optLong("log_next_cleanup", 0L),
     )
 }
 
@@ -516,6 +522,40 @@ private fun statusSummary(s: ProxyStatus): String = when {
 private fun formatEpoch(epoch: Long): String {
     if (epoch <= 0) return "从未更新"
     return SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()).format(Date(epoch * 1000))
+}
+
+private fun durationLabel(seconds: Long): String {
+    if (seconds <= 0L) return "已关闭"
+    return when {
+        seconds % 86400L == 0L -> "每 ${seconds / 86400L} 天"
+        seconds % 3600L == 0L -> "每 ${seconds / 3600L} 小时"
+        seconds % 60L == 0L -> "每 ${seconds / 60L} 分钟"
+        else -> "每 ${seconds} 秒"
+    }
+}
+
+private fun logIntervalButtonLabel(seconds: Long): String = when (seconds) {
+    0L -> "定时：关闭"
+    21600L -> "定时：6 小时"
+    43200L -> "定时：12 小时"
+    86400L -> "定时：24 小时"
+    604800L -> "定时：7 天"
+    else -> "定时：${durationLabel(seconds).removePrefix("每 ")}"
+}
+
+private fun nextLogCleanupInterval(current: Long): Long = when (current) {
+    0L -> 21600L
+    21600L -> 43200L
+    43200L -> 86400L
+    86400L -> 604800L
+    else -> 0L
+}
+
+private fun logCleanupSummary(status: ProxyStatus): String {
+    if (status.logCleanupInterval <= 0L) return "日志定时清理：已关闭"
+    val next = if (status.logNextCleanup > 0L) "下次 ${formatEpoch(status.logNextCleanup)}" else "等待首次执行"
+    val last = if (status.logLastCleanup > 0L) " · 上次 ${formatEpoch(status.logLastCleanup)}" else ""
+    return "日志定时清理：${durationLabel(status.logCleanupInterval)} · $next$last"
 }
 
 @Composable
@@ -552,6 +592,7 @@ private fun ProxyScreen() {
     var busy by remember { mutableStateOf(false) }
     var subUrl by rememberSaveable { mutableStateOf("") }
     var message by remember { mutableStateOf("") }
+    var logMessage by remember { mutableStateOf("") }
     var logText by remember { mutableStateOf("") }
     var showApps by rememberSaveable { mutableStateOf(false) }
 
@@ -585,20 +626,27 @@ private fun ProxyScreen() {
         }
     }
 
-    fun runAction(label: String, command: String, refreshDelayMs: Long = 2500L) {
+    fun runAction(
+        label: String,
+        command: String,
+        refreshDelayMs: Long = 2500L,
+        toLog: Boolean = false,
+    ) {
         if (busy) return
         busy = true
-        message = "$label 中…"
+        if (toLog) logMessage = "$label 中…" else message = "$label 中…"
         scope.launch {
             val (code, out) = withContext(Dispatchers.IO) {
                 RootShell.exec(command, 120)
             }
             val lastLine = out.lines().lastOrNull { it.isNotBlank() } ?: ""
             if (code == 0) {
-                message = lastLine.removePrefix("OK ").ifBlank { "$label 完成" }
+                val text = lastLine.removePrefix("OK ").ifBlank { "$label 完成" }
+                if (toLog) logMessage = text else message = text
                 delay(refreshDelayMs)
             } else {
-                message = lastLine.ifBlank { "$label 失败（退出码 $code）" }
+                val text = lastLine.ifBlank { "$label 失败（退出码 $code）" }
+                if (toLog) logMessage = text else message = text
             }
             busy = false
             loadAll()
@@ -829,7 +877,57 @@ private fun ProxyScreen() {
 
             PreferenceCategory(title = "运行日志")
             Card {
-                Column(modifier = Modifier.padding(12.dp)) {
+                Column(
+                    modifier = Modifier.padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        text = logCleanupSummary(status),
+                        style = COUITheme.textStyles.bodyS,
+                        color = COUITheme.colorScheme.labelSecondary,
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Button(
+                            onClick = {
+                                runAction(
+                                    label = "清空日志",
+                                    command = "/system/bin/sh $CTRL clear-log",
+                                    refreshDelayMs = 500L,
+                                    toLog = true,
+                                )
+                            },
+                            enabled = !busy,
+                            modifier = Modifier.weight(1f),
+                        ) { Text("清空日志") }
+                        Button(
+                            onClick = {
+                                val next = nextLogCleanupInterval(status.logCleanupInterval)
+                                runAction(
+                                    label = "设置日志定时清理",
+                                    command = "/system/bin/sh $CTRL set-log-cleanup-interval $next",
+                                    refreshDelayMs = 600L,
+                                    toLog = true,
+                                )
+                            },
+                            enabled = !busy,
+                            modifier = Modifier.weight(1f),
+                        ) { Text(logIntervalButtonLabel(status.logCleanupInterval)) }
+                    }
+                    if (logMessage.isNotBlank()) {
+                        Text(
+                            text = logMessage,
+                            style = COUITheme.textStyles.bodyS,
+                            color = COUITheme.colorScheme.labelSecondary,
+                        )
+                    }
+                    Text(
+                        text = "定时按钮切换：关闭 → 6 小时 → 12 小时 → 24 小时 → 7 天",
+                        style = COUITheme.textStyles.caption,
+                        color = COUITheme.colorScheme.labelSecondary,
+                    )
                     val shown = remember(logText) {
                         logText.lines().takeLast(60).joinToString("\n").ifBlank { "(空)" }
                     }

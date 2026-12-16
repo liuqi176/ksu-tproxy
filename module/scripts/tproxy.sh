@@ -38,6 +38,11 @@ SUB_RETRY_DELAY=900
 GEODIR=/data/user/0/com.follow.clash/files
 PROXY_APP=com.follow.clash
 LOG="$RUNDIR/tproxy.log"
+LOG_GEN="$RUNDIR/gen.log"
+LOG_TEST="$RUNDIR/configtest.log"
+LOG_CLEAN_INTERVAL_FILE="$RUNDIR/log_cleanup_interval"
+LOG_CLEAN_LAST_FILE="$RUNDIR/log_cleanup_last"
+DEFAULT_LOG_CLEANUP_INTERVAL=86400
 PIDFILE="$RUNDIR/mihomo.pid"
 
 REDIR_PORT=7892
@@ -338,8 +343,19 @@ print_status_json() {
     next=$((st + interval))
   fi
   mode=$(read_mode)
-  printf '{"disabled":%d,"service":%d,"core":%d,"rules":%d,"source":"%s","mode":"%s","subscription_url":"%s","subscription_time":%s,"subscription_interval":%s,"subscription_next":%s}\n' \
-    "$disabled" "$svc" "$core" "$rule" "$src_kind" "$mode" "$(json_escape "$url")" "$st" "$interval" "$next"
+  log_interval=$(read_log_interval)
+  log_last=0
+  if [ -f "$LOG_CLEAN_LAST_FILE" ]; then
+    IFS= read -r log_last < "$LOG_CLEAN_LAST_FILE" 2>/dev/null || log_last=0
+  fi
+  case "$log_last" in ''|*[!0-9]*) log_last=0 ;; esac
+  log_next=0
+  if [ "$log_interval" -gt 0 ] && [ "$log_last" -gt 0 ]; then
+    log_next=$((log_last + log_interval))
+  fi
+  printf '{"disabled":%d,"service":%d,"core":%d,"rules":%d,"source":"%s","mode":"%s","subscription_url":"%s","subscription_time":%s,"subscription_interval":%s,"subscription_next":%s,"log_cleanup_interval":%s,"log_last_cleanup":%s,"log_next_cleanup":%s}\n' \
+    "$disabled" "$svc" "$core" "$rule" "$src_kind" "$mode" "$(json_escape "$url")" "$st" "$interval" "$next" \
+    "$log_interval" "$log_last" "$log_next"
 }
 
 read_mode() {
@@ -414,6 +430,78 @@ set_subscription_interval() {
     echo "OK 订阅自动更新间隔 ${_v} 秒"
   fi
   log "subscription interval set to $_v"
+}
+
+read_log_interval() {
+  _v=$DEFAULT_LOG_CLEANUP_INTERVAL
+  if [ -f "$LOG_CLEAN_INTERVAL_FILE" ]; then
+    IFS= read -r _v < "$LOG_CLEAN_INTERVAL_FILE" 2>/dev/null || _v=""
+  fi
+  case "$_v" in
+    ''|off|OFF|disable|false) echo 0; return 0 ;;
+    *[!0-9]*) echo "$DEFAULT_LOG_CLEANUP_INTERVAL"; return 0 ;;
+  esac
+  [ "$_v" -eq 0 ] && { echo 0; return 0; }
+  [ "$_v" -lt 60 ] && _v=60
+  [ "$_v" -gt 2592000 ] && _v=2592000
+  echo "$_v"
+}
+
+clear_log_files() {
+  mkdir -p "$RUNDIR" 2>/dev/null
+  for _f in "$LOG" "$LOG_GEN" "$LOG_TEST"; do
+    if [ -f "$_f" ]; then
+      : > "$_f" 2>/dev/null || true
+    fi
+  done
+  date +%s > "$LOG_CLEAN_LAST_FILE" 2>/dev/null
+}
+
+clear_log() {
+  clear_log_files
+  echo "OK 日志已清空"
+}
+
+set_log_cleanup_interval() {
+  _v=$(printf '%s' "${1:-}" | tr -d ' \t\r\n')
+  case "$_v" in
+    off|OFF|disable) _v=0 ;;
+  esac
+  case "$_v" in
+    ''|*[!0-9]*) echo "ERR 日志清理间隔必须是秒数，或 off"; return 2 ;;
+  esac
+  if [ "$_v" -ne 0 ]; then
+    [ "$_v" -lt 60 ] && _v=60
+    [ "$_v" -gt 2592000 ] && _v=2592000
+  fi
+  mkdir -p "$RUNDIR"
+  printf '%s\n' "$_v" > "$LOG_CLEAN_INTERVAL_FILE"
+  date +%s > "$LOG_CLEAN_LAST_FILE" 2>/dev/null
+  if [ "$_v" -eq 0 ]; then
+    echo "OK 已关闭日志定时清理"
+  else
+    echo "OK 日志定时清理间隔 ${_v} 秒"
+  fi
+}
+
+auto_log_cleanup_tick() {
+  _interval=$(read_log_interval)
+  [ "$_interval" -gt 0 ] || return 0
+  _now=$(date +%s)
+  _last=0
+  if [ -f "$LOG_CLEAN_LAST_FILE" ]; then
+    IFS= read -r _last < "$LOG_CLEAN_LAST_FILE" 2>/dev/null || _last=0
+  fi
+  case "$_last" in ''|*[!0-9]*) _last=0 ;; esac
+  if [ "$_last" -le 0 ]; then
+    printf '%s\n' "$_now" > "$LOG_CLEAN_LAST_FILE" 2>/dev/null
+    return 0
+  fi
+  if [ $((_now - _last)) -lt "$_interval" ]; then
+    return 0
+  fi
+  clear_log_files
+  return 0
 }
 
 set_mode() {
@@ -992,6 +1080,7 @@ service_loop() {
       log "core unavailable; rules removed"
     fi
     auto_subscription_tick
+    auto_log_cleanup_tick
     sleep 15
   done
 }
@@ -1042,6 +1131,12 @@ case "${1:-service}" in
   set-mode)
     set_mode "${2:-}"
     ;;
+  clear-log)
+    clear_log
+    ;;
+  set-log-cleanup-interval)
+    set_log_cleanup_interval "${2:-}"
+    ;;
   get-app-filter)
     get_app_filter
     ;;
@@ -1056,7 +1151,7 @@ case "${1:-service}" in
     $SS -lntu 2>/dev/null | grep -E ":$REDIR_PORT|:$TPROXY_PORT|:$DNS_PORT" || true
     ;;
   *)
-    echo "usage: $0 service|enable|disable|restart|stop|status|get-status|update-subscription <url>|remove-subscription|set-subscription-interval <seconds|off>|set-mode <rule|global|direct>|get-app-filter|set-app-filter <off|blacklist|whitelist>"
+    echo "usage: $0 service|enable|disable|restart|stop|status|get-status|update-subscription <url>|remove-subscription|set-subscription-interval <seconds|off>|set-mode <rule|global|direct>|clear-log|set-log-cleanup-interval <seconds|off>|get-app-filter|set-app-filter <off|blacklist|whitelist>"
     exit 2
     ;;
 esac
