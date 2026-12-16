@@ -126,6 +126,8 @@ in_tun {
   print "    - 'PROCESS-NAME,com.tencent.tim,DIRECT'"
   print "    - 'PROCESS-NAME,com.tencent.qqlite,DIRECT'"
   print "    - 'PROCESS-NAME,com.tencent.wework,DIRECT'"
+  print "    - 'PROCESS-NAME,com.ss.android.ugc.aweme,DIRECT'"
+  print "    - 'PROCESS-NAME,com.ss.android.ugc.aweme.lite,DIRECT'"
   next
 }
 

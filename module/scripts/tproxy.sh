@@ -613,7 +613,7 @@ apply_rules() {
   $IPT6 -t filter -N KSU_TPROXY_V6 2>/dev/null
   $IPT6 -t filter -F KSU_TPROXY_V6
   $IPT6 -t filter -A KSU_TPROXY_V6 -m owner --uid-owner "$PROXY_UID" -j RETURN
-  for pkg in com.tencent.mm com.tencent.mobileqq com.tencent.tim com.tencent.qqlite com.tencent.wework; do
+  for pkg in com.tencent.mm com.tencent.mobileqq com.tencent.tim com.tencent.qqlite com.tencent.wework com.ss.android.ugc.aweme com.ss.android.ugc.aweme.lite; do
     u=$(pkg_uid "$pkg")
     [ "$u" -gt 0 ] && $IPT6 -t filter -A KSU_TPROXY_V6 -m owner --uid-owner "$u" -j RETURN
   done
@@ -662,7 +662,7 @@ rules_present() {
     *"-A KSU_TPROXY_V6 -p tcp -m tcp --dport 53 -j RETURN"*) ;;
     *) return 1 ;;
   esac
-  for pkg in com.tencent.mm com.tencent.mobileqq; do
+  for pkg in com.tencent.mm com.tencent.mobileqq com.ss.android.ugc.aweme; do
     u=$(pkg_uid "$pkg")
     if [ "$u" -gt 0 ]; then
       case "$_all6" in
