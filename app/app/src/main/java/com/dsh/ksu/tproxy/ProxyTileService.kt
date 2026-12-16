@@ -8,9 +8,11 @@ import android.service.quicksettings.Tile
 import android.service.quicksettings.TileService
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.concurrent.atomic.AtomicBoolean
@@ -18,6 +20,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 class ProxyTileService : TileService() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val busy = AtomicBoolean(false)
+    private var refreshJob: Job? = null
 
     override fun onTileAdded() {
         super.onTileAdded()
@@ -26,7 +29,13 @@ class ProxyTileService : TileService() {
 
     override fun onStartListening() {
         super.onStartListening()
-        refresh()
+        startRefreshLoop()
+    }
+
+    override fun onStopListening() {
+        refreshJob?.cancel()
+        refreshJob = null
+        super.onStopListening()
     }
 
     override fun onClick() {
@@ -42,9 +51,23 @@ class ProxyTileService : TileService() {
                 val enable = before.disabled
                 val command = "/system/bin/sh $CTRL " + (if (enable) "enable" else "disable")
                 val (code, _) = withContext(Dispatchers.IO) { RootShell.exec(command, 120) }
-                if (code == 0) delay(if (enable) 3000L else 1500L)
-                val after = readStatus()
-                if (after != null) paint(after) else paintUnknown()
+                if (code == 0) {
+                    var after = readStatus()
+                    for (i in 0 until 12) {
+                        val done = if (enable) {
+                            after != null && !after.disabled && after.service && after.core && after.rules
+                        } else {
+                            after != null && after.disabled
+                        }
+                        if (done) break
+                        delay(500L)
+                        after = readStatus()
+                    }
+                    if (after != null) paint(after) else paintUnknown()
+                } else {
+                    val after = readStatus()
+                    if (after != null) paint(after) else paintUnknown()
+                }
             } finally {
                 busy.set(false)
             }
@@ -58,8 +81,23 @@ class ProxyTileService : TileService() {
 
     private fun refresh() {
         scope.launch {
-            val status = readStatus()
-            if (status != null) paint(status) else paintUnknown()
+            if (!busy.get()) {
+                val status = readStatus()
+                if (status != null) paint(status) else paintUnknown()
+            }
+        }
+    }
+
+    private fun startRefreshLoop() {
+        refreshJob?.cancel()
+        refreshJob = scope.launch {
+            while (isActive) {
+                if (!busy.get()) {
+                    val status = readStatus()
+                    if (status != null) paint(status) else paintUnknown()
+                }
+                delay(2000L)
+            }
         }
     }
 
