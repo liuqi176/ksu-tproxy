@@ -10,6 +10,15 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -546,12 +555,28 @@ private fun ProxyScreen() {
         }
     }
 
-    if (showApps) {
-        AppFilterScreen(onBack = { showApps = false })
-        return
-    }
-
-    Scaffold(
+    AnimatedContent(
+        targetState = showApps,
+        transitionSpec = {
+            val iosCurve = CubicBezierEasing(0.32f, 0.72f, 0.0f, 1.0f)
+            if (targetState) {
+                (slideInHorizontally(tween(420, easing = iosCurve)) { it } +
+                    fadeIn(tween(220))) togetherWith
+                    (slideOutHorizontally(tween(420, easing = iosCurve)) { -it / 3 } +
+                        fadeOut(tween(320), targetAlpha = 0.82f))
+            } else {
+                (slideInHorizontally(tween(420, easing = iosCurve)) { -it / 3 } +
+                    fadeIn(tween(320))) togetherWith
+                    (slideOutHorizontally(tween(420, easing = iosCurve)) { it } +
+                        fadeOut(tween(220)))
+            }.using(SizeTransform(clip = false))
+        },
+        label = "page_transition",
+    ) { appsPage ->
+        if (appsPage) {
+            AppFilterScreen(onBack = { showApps = false })
+        } else {
+            Scaffold(
         topBar = {
             TopAppBar(
                 title = "透明代理",
@@ -779,6 +804,8 @@ private fun ProxyScreen() {
                     )
                 }
             }
+        }
+    }
         }
     }
 }
