@@ -68,6 +68,18 @@ proxy_uid() {
   fi
 }
 
+pkg_uid() {
+  if [ -d "/data/user/0/$1" ]; then
+    u=$($STAT -c '%u' "/data/user/0/$1" 2>/dev/null)
+    case "$u" in
+      ''|*[!0-9]*) echo 0 ;;
+      *) echo "$u" ;;
+    esac
+  else
+    echo 0
+  fi
+}
+
 core_alive() {
   [ -f "$PIDFILE" ] || return 1
   p=$(cat "$PIDFILE" 2>/dev/null)
@@ -601,6 +613,10 @@ apply_rules() {
   $IPT6 -t filter -N KSU_TPROXY_V6 2>/dev/null
   $IPT6 -t filter -F KSU_TPROXY_V6
   $IPT6 -t filter -A KSU_TPROXY_V6 -m owner --uid-owner "$PROXY_UID" -j RETURN
+  for pkg in com.tencent.mm com.tencent.mobileqq com.tencent.tim com.tencent.qqlite com.tencent.wework; do
+    u=$(pkg_uid "$pkg")
+    [ "$u" -gt 0 ] && $IPT6 -t filter -A KSU_TPROXY_V6 -m owner --uid-owner "$u" -j RETURN
+  done
   $IPT6 -t filter -A KSU_TPROXY_V6 -p udp --dport 53 -j RETURN
   $IPT6 -t filter -A KSU_TPROXY_V6 -p tcp --dport 53 -j RETURN
   $IPT6 -t filter -A KSU_TPROXY_V6 -j REJECT --reject-with icmp6-adm-prohibited
@@ -646,6 +662,15 @@ rules_present() {
     *"-A KSU_TPROXY_V6 -p tcp -m tcp --dport 53 -j RETURN"*) ;;
     *) return 1 ;;
   esac
+  for pkg in com.tencent.mm com.tencent.mobileqq; do
+    u=$(pkg_uid "$pkg")
+    if [ "$u" -gt 0 ]; then
+      case "$_all6" in
+        *"-A KSU_TPROXY_V6 -m owner --uid-owner $u -j RETURN"*) ;;
+        *) return 1 ;;
+      esac
+    fi
+  done
 
   $IP rule show 2>/dev/null | grep -q "fwmark $MARK lookup $TABLE" || return 1
   $IP route show table "$TABLE" 2>/dev/null | grep -q "^local default dev lo" || return 1
@@ -709,7 +734,7 @@ service_loop() {
       continue
     fi
 
-    sig="$cur_src:$($STAT -c '%Y:%s' "$cur_src" 2>/dev/null):$(read_mode)"
+    sig="$cur_src:$($STAT -c '%Y:%s' "$cur_src" 2>/dev/null):$(read_mode):$($STAT -c '%Y:%s' "$MODDIR/scripts/gen_config.awk" 2>/dev/null)"
     if [ "$sig" != "$src_sig" ] || [ ! -f "$CONF" ]; then
       if prepare_config "$cur_src"; then
         if [ -n "$src_sig" ] || core_alive; then

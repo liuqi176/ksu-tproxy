@@ -119,6 +119,15 @@ in_tun {
 /^geo-auto-update:/ { print "geo-auto-update: false"; seen_geoauto = 1; next }
 /^mode:/ { print "mode: " force_mode; seen_mode = 1; next }
 /^log-level:/ { print "log-level: warning"; seen_log = 1; next }
+/^rules:/ {
+  print
+  print "    - 'PROCESS-NAME,com.tencent.mm,DIRECT'"
+  print "    - 'PROCESS-NAME,com.tencent.mobileqq,DIRECT'"
+  print "    - 'PROCESS-NAME,com.tencent.tim,DIRECT'"
+  print "    - 'PROCESS-NAME,com.tencent.qqlite,DIRECT'"
+  print "    - 'PROCESS-NAME,com.tencent.wework,DIRECT'"
+  next
+}
 
 {
   print
