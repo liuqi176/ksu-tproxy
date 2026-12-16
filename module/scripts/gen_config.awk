@@ -19,6 +19,7 @@ BEGIN {
   seen_mark = 0
   seen_geoauto = 0
   seen_mode = 0
+  seen_log = 0
   if (force_mode == "") force_mode = "rule"
 }
 
@@ -32,6 +33,7 @@ function emit_missing() {
   if (!seen_mark) print "routing-mark: 16777216"
   if (!seen_geoauto) print "geo-auto-update: false"
   if (!seen_mode) print "mode: " force_mode
+  if (!seen_log) print "log-level: warning"
   if (!dns_seen) {
     print ""
     print "dns:"
@@ -116,6 +118,7 @@ in_tun {
 /^routing-mark:/ { print "routing-mark: 16777216"; seen_mark = 1; next }
 /^geo-auto-update:/ { print "geo-auto-update: false"; seen_geoauto = 1; next }
 /^mode:/ { print "mode: " force_mode; seen_mode = 1; next }
+/^log-level:/ { print "log-level: warning"; seen_log = 1; next }
 
 {
   print

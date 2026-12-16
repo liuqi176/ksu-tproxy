@@ -26,6 +26,7 @@ SUB_INTERVAL_FILE="$RUNDIR/subscription_interval"
 SUB_LAST_TRY_FILE="$RUNDIR/subscription_last_try"
 SUB_LOCK="$RUNDIR/subscription.lock"
 MODE_FILE="$RUNDIR/mode"
+SIG_FILE="$RUNDIR/source.sig"
 DEFAULT_SUB_INTERVAL=21600
 SUB_RETRY_DELAY=900
 GEODIR=/data/user/0/com.follow.clash/files
@@ -87,6 +88,16 @@ copy_geo_atomic() {
   [ -f "$_g_src" ] || return 0
   _g_tmp="${_g_dst}.tmp.$$"
   _g_before=$($STAT -c '%s:%Y' "$_g_src" 2>/dev/null)
+  _g_dst_now=$($STAT -c '%s:%Y' "$_g_dst" 2>/dev/null)
+  if [ -n "$_g_before" ] && [ -n "$_g_dst_now" ]; then
+    _g_src_size=${_g_before%%:*}
+    _g_src_mtime=${_g_before##*:}
+    _g_dst_size=${_g_dst_now%%:*}
+    _g_dst_mtime=${_g_dst_now##*:}
+    if [ "$_g_src_size" = "$_g_dst_size" ] && [ "$_g_src_mtime" -le "$_g_dst_mtime" ] 2>/dev/null; then
+      return 0
+    fi
+  fi
   cp "$_g_src" "$_g_tmp" 2>/dev/null || { rm -f "$_g_tmp"; return 0; }
   _g_after=$($STAT -c '%s:%Y' "$_g_src" 2>/dev/null)
   if [ -z "$_g_before" ] || [ "$_g_before" != "$_g_after" ]; then
@@ -136,8 +147,8 @@ stop_core() {
     if [ -n "$p" ]; then
       kill "$p" 2>/dev/null
       i=0
-      while [ $i -lt 10 ] && kill -0 "$p" 2>/dev/null; do
-        sleep 1
+      while [ $i -lt 30 ] && kill -0 "$p" 2>/dev/null; do
+        sleep 0.1
         i=$((i + 1))
       done
       kill -9 "$p" 2>/dev/null
@@ -164,7 +175,7 @@ start_core() {
   p=$!
   echo "$p" > "$PIDFILE"
   i=0
-  while [ $i -lt 8 ]; do
+  while [ $i -lt 40 ]; do
     if ports_ok; then
       log "core started pid=$p"
       return 0
@@ -173,7 +184,7 @@ start_core() {
       log "core exited during startup"
       break
     fi
-    sleep 1
+    sleep 0.2
     i=$((i + 1))
   done
   kill "$p" 2>/dev/null
@@ -191,13 +202,25 @@ stop_service() {
   if [ -f "$RUNDIR/service.pid" ]; then
     p=$(cat "$RUNDIR/service.pid" 2>/dev/null)
     if [ -n "$p" ] && [ "$p" != "$$" ] && kill -0 "$p" 2>/dev/null; then
-      kill "$p" 2>/dev/null
+      pg=$($AWK '{print $5}' "/proc/$p/stat" 2>/dev/null)
+      selfpg=$($AWK '{print $5}' "/proc/$$/stat" 2>/dev/null)
+      if [ -n "$pg" ] && [ "$pg" = "$p" ] && [ "$pg" != "${selfpg:-$$}" ]; then
+        kill -TERM -"$pg" 2>/dev/null
+      else
+        kill -TERM "$p" 2>/dev/null
+      fi
       i=0
       while [ $i -lt 10 ] && kill -0 "$p" 2>/dev/null; do
-        sleep 1
+        sleep 0.1
         i=$((i + 1))
       done
-      kill -9 "$p" 2>/dev/null
+      if kill -0 "$p" 2>/dev/null; then
+        if [ -n "$pg" ] && [ "$pg" = "$p" ] && [ "$pg" != "${selfpg:-$$}" ]; then
+          kill -KILL -"$pg" 2>/dev/null
+        else
+          kill -KILL "$p" 2>/dev/null
+        fi
+      fi
     fi
     rm -f "$RUNDIR/service.pid"
   fi
@@ -370,9 +393,9 @@ fetch_subscription() {
   _url=$1
   _out=$2
   if [ -x /system/bin/curl ]; then
-    /system/bin/curl -fsSL --connect-timeout 15 --max-time 90 --retry 2 -A "ClashMeta/1.19.35" -H "Accept: */*" -o "$_out" "$_url"
+    /system/bin/curl -fsSL --connect-timeout 10 --max-time 45 --retry 1 -A "ClashMeta/1.19.35" -H "Accept: */*" -o "$_out" "$_url"
   elif command -v curl >/dev/null 2>&1; then
-    curl -fsSL --connect-timeout 15 --max-time 90 --retry 2 -A "ClashMeta/1.19.35" -H "Accept: */*" -o "$_out" "$_url"
+    curl -fsSL --connect-timeout 10 --max-time 45 --retry 1 -A "ClashMeta/1.19.35" -H "Accept: */*" -o "$_out" "$_url"
   else
     return 127
   fi
@@ -655,7 +678,11 @@ service_loop() {
   echo "$$" > "$RUNDIR/service.pid"
 
   src_sig=""
+  IFS= read -r src_sig < "$SIG_FILE" 2>/dev/null || src_sig=""
   rules_active=0
+  if rules_present; then
+    rules_active=1
+  fi
 
   while true; do
     mkdir -p "$RUNDIR"
@@ -669,7 +696,6 @@ service_loop() {
       log "module disabled; stopped"
       exit 0
     fi
-    auto_subscription_tick
     cur_src="$FLCLASH_SRC"
     [ -f "$SUB_SRC" ] && cur_src="$SUB_SRC"
     if [ ! -f "$cur_src" ]; then
@@ -690,6 +716,7 @@ service_loop() {
           stop_core
         fi
         src_sig="$sig"
+        printf '%s\n' "$sig" > "$SIG_FILE"
       fi
     fi
 
@@ -704,6 +731,7 @@ service_loop() {
       fi
       log "core unavailable; rules removed"
     fi
+    auto_subscription_tick
     sleep 15
   done
 }
@@ -729,7 +757,8 @@ case "${1:-service}" in
       echo "ERR 模块处于停用状态，先启用"
       exit 3
     fi
-    do_stop
+    stop_service
+    stop_core
     start_service_bg
     echo "OK 正在重启核心"
     ;;
