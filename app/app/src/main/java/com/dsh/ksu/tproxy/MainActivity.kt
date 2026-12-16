@@ -26,6 +26,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import io.github.suqi8.coui.kmp.basic.Button
@@ -51,7 +52,7 @@ import java.util.Date
 import java.util.Locale
 import java.util.concurrent.TimeUnit
 
-private const val CTRL = "/data/adb/modules/ksu-tproxy/scripts/tproxy.sh"
+internal const val CTRL = "/data/adb/modules/ksu-tproxy/scripts/tproxy.sh"
 private const val LOG_PATH = "/data/adb/ksu-tproxy/tproxy.log"
 
 class MainActivity : ComponentActivity() {
@@ -92,7 +93,7 @@ data class ProxyStatus(
     val subscriptionTime: Long = 0L,
 )
 
-private object RootShell {
+internal object RootShell {
     fun exec(command: String, timeoutSeconds: Long = 30): Pair<Int, String> {
         return try {
             val process = ProcessBuilder("/system/bin/su", "-c", command)
@@ -116,14 +117,19 @@ private object RootShell {
             reader.join(1000)
             process.exitValue() to out.toString().trim()
         } catch (e: Exception) {
-            1 to (e.message ?: e.toString())
+            val msg = e.message ?: e.toString()
+            if (msg.contains("/system/bin/su") && (msg.contains("No such file") || msg.contains("error=2"))) {
+                1 to "未在 KernelSU 中授予本应用 root 权限，请在 KernelSU 管理器 → 超级用户 中允许「透明代理」"
+            } else {
+                1 to msg
+            }
         }
     }
 }
 
 private fun shellQuote(value: String): String = "'" + value.replace("'", "'\\''") + "'"
 
-private fun parseStatus(raw: String): ProxyStatus {
+internal fun parseStatus(raw: String): ProxyStatus {
     val line = raw.lineSequence().map { it.trim() }
         .lastOrNull { it.startsWith("{") && it.endsWith("}") }
         ?: throw IllegalStateException(raw.ifBlank { "空响应" })
@@ -167,6 +173,7 @@ private fun formatEpoch(epoch: Long): String {
 @Composable
 private fun ProxyScreen() {
     val scope = rememberCoroutineScope()
+    val context = LocalContext.current
     var status by remember { mutableStateOf(ProxyStatus()) }
     var busy by remember { mutableStateOf(false) }
     var subUrl by rememberSaveable { mutableStateOf("") }
@@ -182,6 +189,7 @@ private fun ProxyScreen() {
                 try {
                     val parsed = parseStatus(out)
                     status = parsed
+                    ProxyTileService.requestUpdate(context.applicationContext)
                     if (subUrl.isBlank() && parsed.subscriptionUrl.isNotBlank()) {
                         subUrl = parsed.subscriptionUrl
                     }
