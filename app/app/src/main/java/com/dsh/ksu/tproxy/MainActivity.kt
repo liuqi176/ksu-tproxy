@@ -35,6 +35,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -107,6 +108,11 @@ private data class AppEntry(
     val label: String,
 )
 
+private object AppListCache {
+    @Volatile
+    var apps: List<AppEntry>? = null
+}
+
 private fun parseAppFilter(raw: String): Pair<String, Map<String, String>> {
     val line = raw.lineSequence().map { it.trim() }
         .lastOrNull { it.startsWith("{") && it.endsWith("}") }
@@ -127,6 +133,7 @@ private fun parseAppFilter(raw: String): Pair<String, Map<String, String>> {
 }
 
 private fun loadInstalledAppEntries(context: Context): List<AppEntry> {
+    AppListCache.apps?.let { return it }
     val pm = context.packageManager
     val result = ArrayList<AppEntry>()
     try {
@@ -143,6 +150,7 @@ private fun loadInstalledAppEntries(context: Context): List<AppEntry> {
     } catch (_: Exception) {
     }
     result.sortWith(compareBy({ it.label.lowercase() }, { it.packageName }))
+    AppListCache.apps = result
     return result
 }
 
@@ -152,13 +160,13 @@ private fun AppFilterScreen(onBack: () -> Unit) {
     val context = LocalContext.current
     var mode by remember { mutableStateOf("off") }
     var apps by remember { mutableStateOf<List<AppEntry>>(emptyList()) }
-    var selected by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
+    val selected = remember { mutableStateMapOf<String, String>() }
     var query by remember { mutableStateOf("") }
     var loading by remember { mutableStateOf(true) }
     var busy by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf("") }
 
-    fun loadData() {
+    fun loadData(forceApps: Boolean = false) {
         if (busy) return
         scope.launch {
             loading = true
@@ -167,9 +175,18 @@ private fun AppFilterScreen(onBack: () -> Unit) {
                 val (code, out) = RootShell.exec("/system/bin/sh $CTRL get-app-filter", 25)
                 if (code == 0) parseAppFilter(out) else "off" to emptyMap()
             }
-            val installed = withContext(Dispatchers.IO) { loadInstalledAppEntries(context) }
             mode = filter.first
-            selected = filter.second
+            selected.clear()
+            selected.putAll(filter.second)
+            val cached = AppListCache.apps
+            if (!forceApps && cached != null) {
+                apps = cached
+                loading = false
+                return@launch
+            }
+            delay(450)
+            if (forceApps) AppListCache.apps = null
+            val installed = withContext(Dispatchers.IO) { loadInstalledAppEntries(context) }
             apps = installed
             loading = false
         }
@@ -189,10 +206,11 @@ private fun AppFilterScreen(onBack: () -> Unit) {
                     .lastOrNull { it.isNotBlank() }?.removePrefix("OK ") ?: "已保存"
                 val filter = withContext(Dispatchers.IO) {
                     val (c, o) = RootShell.exec("/system/bin/sh $CTRL get-app-filter", 25)
-                    if (c == 0) parseAppFilter(o) else mode to selected
+                    if (c == 0) parseAppFilter(o) else mode to selected.toMap()
                 }
                 mode = filter.first
-                selected = filter.second
+                selected.clear()
+                selected.putAll(filter.second)
             } else {
                 message = out.lineSequence().map { it.trim() }
                     .lastOrNull { it.isNotBlank() } ?: "保存失败（$code）"
@@ -234,7 +252,7 @@ private fun AppFilterScreen(onBack: () -> Unit) {
             ) {
                 Button(onClick = onBack, modifier = Modifier.weight(1f)) { Text("返回") }
                 Button(
-                    onClick = { loadData() },
+                    onClick = { loadData(forceApps = true) },
                     enabled = !busy && !loading,
                     modifier = Modifier.weight(1f),
                 ) { Text("刷新") }
@@ -302,13 +320,13 @@ private fun AppFilterScreen(onBack: () -> Unit) {
                     ) {
                         Button(
                             onClick = {
-                                filtered.forEach { selected = selected + (it.packageName to it.uid) }
+                                filtered.forEach { selected[it.packageName] = it.uid }
                             },
                             enabled = !busy && !loading,
                             modifier = Modifier.weight(1f),
                         ) { Text("全选") }
                         Button(
-                            onClick = { selected = emptyMap() },
+                            onClick = { selected.clear() },
                             enabled = !busy && !loading,
                             modifier = Modifier.weight(1f),
                         ) { Text("清空") }
@@ -354,11 +372,8 @@ private fun AppFilterScreen(onBack: () -> Unit) {
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clickable(enabled = !busy) {
-                                    selected = if (checked) {
-                                        selected - app.packageName
-                                    } else {
-                                        selected + (app.packageName to app.uid)
-                                    }
+                                    if (checked) selected.remove(app.packageName)
+                                    else selected[app.packageName] = app.uid
                                 }
                                 .padding(vertical = 4.dp),
                             verticalAlignment = Alignment.CenterVertically,
@@ -366,11 +381,8 @@ private fun AppFilterScreen(onBack: () -> Unit) {
                             Checkbox(
                                 state = ToggleableState(checked),
                                 onClick = {
-                                    selected = if (checked) {
-                                        selected - app.packageName
-                                    } else {
-                                        selected + (app.packageName to app.uid)
-                                    }
+                                    if (checked) selected.remove(app.packageName)
+                                    else selected[app.packageName] = app.uid
                                 },
                             )
                             Column(
@@ -507,8 +519,10 @@ private fun ProxyScreen() {
             if (code == 0) {
                 try {
                     val parsed = parseStatus(out)
-                    status = parsed
-                    ProxyTileService.requestUpdate(context.applicationContext)
+                    if (parsed != status) {
+                        status = parsed
+                        ProxyTileService.requestUpdate(context.applicationContext)
+                    }
                     if (subUrl.isBlank() && parsed.subscriptionUrl.isNotBlank()) {
                         subUrl = parsed.subscriptionUrl
                     }
@@ -550,8 +564,8 @@ private fun ProxyScreen() {
     LaunchedEffect(Unit) { loadAll() }
     LaunchedEffect(Unit) {
         while (true) {
-            delay(5000)
-            if (!busy) loadAll(false)
+            delay(10_000)
+            if (!busy && !showApps) loadAll(false)
         }
     }
 
@@ -574,7 +588,10 @@ private fun ProxyScreen() {
         label = "page_transition",
     ) { appsPage ->
         if (appsPage) {
-            AppFilterScreen(onBack = { showApps = false })
+            AppFilterScreen(onBack = {
+                showApps = false
+                loadAll(false)
+            })
         } else {
             Scaffold(
         topBar = {

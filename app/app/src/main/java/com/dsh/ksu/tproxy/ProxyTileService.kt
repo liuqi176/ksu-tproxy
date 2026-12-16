@@ -60,7 +60,7 @@ class ProxyTileService : TileService() {
                             after != null && after.disabled
                         }
                         if (done) break
-                        delay(500L)
+                        delay(800L)
                         after = readStatus()
                     }
                     if (after != null) paint(after) else paintUnknown()
@@ -96,7 +96,7 @@ class ProxyTileService : TileService() {
                     val status = readStatus()
                     if (status != null) paint(status) else paintUnknown()
                 }
-                delay(2000L)
+                delay(5000L)
             }
         }
     }
