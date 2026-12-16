@@ -13,7 +13,7 @@ Releases：https://github.com/liuqi176/ksu-tproxy/releases
   - 内置 WebUI：状态、开关、`rule/global/direct` 模式、订阅更新/移除、定时更新、重启核心、日志
 - **app/**：Jetpack Compose + COUI 2.2.0 控制 App
   - 通过 `su -c` 调用 `/data/adb/modules/ksu-tproxy/scripts/tproxy.sh`
-  - 控制中心磁贴：显示透明代理运行状态，点击切换启用/停用
+  - 控制中心磁贴：显示透明代理运行状态，点击切换启用/停用，长按打开 KSU WebUI 的透明代理页面
   - 首次使用请在 KernelSU 管理器 → 超级用户 中手动授予本应用 root
 
 ## 安装
