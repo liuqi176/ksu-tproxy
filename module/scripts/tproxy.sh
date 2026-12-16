@@ -43,6 +43,8 @@ TABLE=100
 
 IPT=/system/bin/iptables
 IPT6=/system/bin/ip6tables
+IPTSAVE=/system/bin/iptables-save
+IP6TSAVE=/system/bin/ip6tables-save
 IP=/system/bin/ip
 SS=/system/bin/ss
 AWK=/system/bin/awk
@@ -221,7 +223,11 @@ do_stop() {
 }
 
 json_escape() {
-  printf '%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g' | tr '\n' ' '
+  _s=$1
+  case "$_s" in
+    *\\*|*\"*) printf '%s' "$_s" | sed 's/\\/\\\\/g; s/"/\\"/g' ;;
+    *) printf '%s' "$_s" ;;
+  esac
 }
 
 current_source() {
@@ -245,9 +251,13 @@ print_status_json() {
   rules_present && rule=1
   src_kind=$(current_source)
   url=""
-  [ -f "$SUB_URL_FILE" ] && url=$(cat "$SUB_URL_FILE" 2>/dev/null)
+  if [ -f "$SUB_URL_FILE" ]; then
+    IFS= read -r url < "$SUB_URL_FILE" 2>/dev/null || url=""
+  fi
   st=0
-  [ -f "$SUB_TIME_FILE" ] && st=$(cat "$SUB_TIME_FILE" 2>/dev/null)
+  if [ -f "$SUB_TIME_FILE" ]; then
+    IFS= read -r st < "$SUB_TIME_FILE" 2>/dev/null || st=0
+  fi
   case "$st" in ''|*[!0-9]*) st=0 ;; esac
   interval=$(read_sub_interval)
   next=0
@@ -262,7 +272,7 @@ print_status_json() {
 read_mode() {
   _m=rule
   if [ -f "$MODE_FILE" ]; then
-    _m=$(tr -d ' \t\r\n' < "$MODE_FILE" 2>/dev/null | tr 'A-Z' 'a-z')
+    IFS= read -r _m < "$MODE_FILE" 2>/dev/null || _m=rule
   fi
   case "$_m" in
     rule|global|direct) echo "$_m" ;;
@@ -273,7 +283,7 @@ read_mode() {
 read_sub_interval() {
   _v=$DEFAULT_SUB_INTERVAL
   if [ -f "$SUB_INTERVAL_FILE" ]; then
-    _v=$(tr -d ' \t\r\n' < "$SUB_INTERVAL_FILE" 2>/dev/null)
+    IFS= read -r _v < "$SUB_INTERVAL_FILE" 2>/dev/null || _v=""
   fi
   case "$_v" in
     ''|off|OFF|disable|false) echo 0; return 0 ;;
@@ -578,14 +588,42 @@ apply_rules() {
 }
 
 rules_present() {
-  $IPT -t nat -C OUTPUT -p tcp -m owner --uid-owner "$UID_RANGE" -j KSU_TPROXY_NAT 2>/dev/null || return 1
-  $IPT -t nat -C OUTPUT -p tcp --dport 53 -m owner --uid-owner "$UID_RANGE" -j KSU_TPROXY_DNS 2>/dev/null || return 1
-  $IPT -t nat -C OUTPUT -p udp --dport 53 -m owner --uid-owner "$UID_RANGE" -j KSU_TPROXY_DNS 2>/dev/null || return 1
-  $IPT -t mangle -C OUTPUT -p udp -m owner --uid-owner "$UID_RANGE" -j KSU_TPROXY_MARK 2>/dev/null || return 1
-  $IPT -t mangle -C PREROUTING -p udp -m mark --mark "$MARK" -j KSU_TPROXY_UDP 2>/dev/null || return 1
-  $IPT6 -t filter -C OUTPUT -m owner --uid-owner "$UID_RANGE" -j KSU_TPROXY_V6 2>/dev/null || return 1
-  $IPT6 -t filter -C KSU_TPROXY_V6 -p udp --dport 53 -j RETURN 2>/dev/null || return 1
-  $IPT6 -t filter -C KSU_TPROXY_V6 -p tcp --dport 53 -j RETURN 2>/dev/null || return 1
+  _all=$($IPTSAVE 2>/dev/null)
+  case "$_all" in
+    *"-A OUTPUT -p tcp -m owner --uid-owner $UID_RANGE -j KSU_TPROXY_NAT"*) ;;
+    *) return 1 ;;
+  esac
+  case "$_all" in
+    *"-A OUTPUT -p udp -m udp --dport 53 -m owner --uid-owner $UID_RANGE -j KSU_TPROXY_DNS"*) ;;
+    *) return 1 ;;
+  esac
+  case "$_all" in
+    *"-A OUTPUT -p tcp -m tcp --dport 53 -m owner --uid-owner $UID_RANGE -j KSU_TPROXY_DNS"*) ;;
+    *) return 1 ;;
+  esac
+  case "$_all" in
+    *"-A OUTPUT -p udp -m owner --uid-owner $UID_RANGE -j KSU_TPROXY_MARK"*) ;;
+    *) return 1 ;;
+  esac
+  case "$_all" in
+    *"-A PREROUTING -p udp -m mark --mark $MARK -j KSU_TPROXY_UDP"*) ;;
+    *) return 1 ;;
+  esac
+
+  _all6=$($IP6TSAVE 2>/dev/null)
+  case "$_all6" in
+    *"-A OUTPUT -m owner --uid-owner $UID_RANGE -j KSU_TPROXY_V6"*) ;;
+    *) return 1 ;;
+  esac
+  case "$_all6" in
+    *"-A KSU_TPROXY_V6 -p udp -m udp --dport 53 -j RETURN"*) ;;
+    *) return 1 ;;
+  esac
+  case "$_all6" in
+    *"-A KSU_TPROXY_V6 -p tcp -m tcp --dport 53 -j RETURN"*) ;;
+    *) return 1 ;;
+  esac
+
   $IP rule show 2>/dev/null | grep -q "fwmark $MARK lookup $TABLE" || return 1
   $IP route show table "$TABLE" 2>/dev/null | grep -q "^local default dev lo" || return 1
   return 0

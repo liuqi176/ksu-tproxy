@@ -38,7 +38,7 @@ KernelSU 透明代理模块 + KSU WebUI + COUI Android 控制 App。
 ### 模块
 
 - Release：https://github.com/liuqi176/ksu-tproxy/releases
-- 文件：`ksu-tproxy-v1.1.6.zip`
+- 文件：`ksu-tproxy-v1.1.7.zip`
 - 安装：KernelSU 管理器 → 模块 → 从本地安装 → 选择 zip → 重启。
 - 重启后在 KernelSU 管理器模块页或 KSU WebUI App 打开「透明代理」WebUI。
 
@@ -73,7 +73,7 @@ sh /data/adb/modules/ksu-tproxy/scripts/tproxy.sh set-mode direct
 ```sh
 cd module
 ./build_mihomo_lowmem.sh
-./build.sh /tmp/ksu-tproxy-v1.1.6.zip
+./build.sh /tmp/ksu-tproxy-v1.1.7.zip
 ```
 
 `build_mihomo_lowmem.sh` 需要 `git`、`go` 和网络；从 `MetaCubeX/mihomo` `v1.19.35` 源码构建 Android arm64 二进制，构建标签为 `with_gvisor with_low_memory no_tailscale no_zerotier no_easytier no_fake_tcp`，固定 `BUILD_TIME=2026-12-15T14:00:00Z`，Go 版本 `1.22.2`（脚本使用 `GOTOOLCHAIN=go1.22.2`）。产物 `bin/mihomo` 大小 `42,139,952` 字节，sha256 为 `a0879a9cd81da58a2096ad1490c03091d1c8fb085358d69868271d96e9d0da38`。
@@ -115,6 +115,11 @@ ARM64 主机上若 Android SDK 的 `aapt2` 不可执行，可传入自备 aapt2�
 本仓库代码以 **GPL-3.0** 发布，见 [LICENSE](LICENSE)。第三方组件遵守其各自许可证；mihomo 二进制为 MIT 许可，源码见 https://github.com/MetaCubeX/mihomo 。
 
 ## Changelog
+
+### v1.1.7
+- Optimize WebUI status polling: pause when the page is hidden, reduce the background interval from `10s` to `30s`, guard against overlapping status calls, and skip DOM repaint when status JSON is unchanged.
+- Reduce `get-status` cost from roughly `350-450ms` to `80-260ms` (measured on device: `80-96ms` warm, `199-261ms` during WebUI polling) by replacing 8 separate `iptables -C` checks with one `iptables-save` + one `ip6tables-save` pass, reading mode/interval/URL/time with shell builtins, and avoiding external `tr`/`sed` in the JSON hot path.
+- `rules_present` still verifies all TPROXY, DNS and IPv6 DNS-exception rules before reporting `rules=1`.
 
 ### v1.1.6
 - Allow IPv6 DNS queries (UDP/TCP 53) through before the IPv6 rejection rule. Android `netd` uses IPv6 DNS servers on dual-stack Wi-Fi/cellular networks; rejecting them caused DNS lookup failures and slow/broken network access.

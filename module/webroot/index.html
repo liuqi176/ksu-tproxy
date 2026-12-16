@@ -128,6 +128,8 @@ pre{background:var(--code);border:1px solid var(--line);border-radius:12px;paddi
   var LOG = '/data/adb/ksu-tproxy/tproxy.log';
   var busy = false;
   var status = null;
+  var statusInFlight = false;
+  var lastStatusRaw = '';
   var msgEl = document.getElementById('msg');
   var modeMsgEl = document.getElementById('modeMsg');
 
@@ -227,15 +229,23 @@ pre{background:var(--code);border:1px solid var(--line);border-radius:12px;paddi
 
   async function loadStatus(silent) {
     if (busy && silent) return;
+    if (statusInFlight) return;
+    statusInFlight = true;
     try {
       var r = await ksuExec('/system/bin/sh ' + CTRL + ' get-status');
       if (r.errno !== 0) throw new Error(r.stderr || r.stdout || 'status failed');
-      var parsed = JSON.parse(r.stdout.trim().split('\n').pop());
-      status = parsed;
-      paint();
+      var raw = r.stdout.trim().split('\n').pop();
+      if (raw !== lastStatusRaw) {
+        var parsed = JSON.parse(raw);
+        lastStatusRaw = raw;
+        status = parsed;
+        paint();
+      }
     } catch (e) {
       if (!silent) setMsg(String(e && e.message ? e.message : e), 'err');
       document.getElementById('topHint').textContent = '读取状态失败：' + String(e && e.message ? e.message : e);
+    } finally {
+      statusInFlight = false;
     }
   }
 
@@ -340,7 +350,12 @@ pre{background:var(--code);border:1px solid var(--line);border-radius:12px;paddi
     }
     await loadStatus(false);
     await loadLog();
-    setInterval(function () { if (!busy) loadStatus(true); }, 10000);
+    setInterval(function () {
+      if (!document.hidden && !busy) loadStatus(true);
+    }, 30000);
+    document.addEventListener('visibilitychange', function () {
+      if (!document.hidden && !busy) loadStatus(true);
+    });
   })();
 })();
 </script>
