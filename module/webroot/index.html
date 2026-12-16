@@ -37,7 +37,7 @@ h1{font-size:30px;line-height:1.15;margin:0;font-weight:700;letter-spacing:.1px}
 .slider:before{position:absolute;content:"";height:26px;width:26px;left:3px;top:3px;background:#fff;transition:.18s;border-radius:50%;box-shadow:0 1px 3px rgba(0,0,0,.25)}
 .switch input:checked+.slider{background:var(--accent)}
 .switch input:checked+.slider:before{transform:translateX(20px)}
-button{font:inherit;border:0;border-radius:999px;padding:10px 16px;background:var(--fill);color:var(--text);cursor:pointer;font-weight:600;font-size:14px;transition:opacity .15s,background .15s}
+button{font:inherit;border:0;border-radius:999px;padding:10px 16px;background:var(--fill);color:var(--text);cursor:pointer;font-weight:600;font-size:14px;transition:opacity .15s,background .15s;-webkit-tap-highlight-color:transparent;touch-action:manipulation}
 button.primary{background:var(--accent);color:#fff}
 button.active{background:var(--accent-soft);color:var(--accent)}
 button.link{background:transparent;color:var(--accent);padding:3px 6px;font-size:12.5px}
@@ -65,9 +65,9 @@ pre{background:var(--code);border:1px solid var(--line);border-radius:14px;paddi
 .chk{display:flex;align-items:center;gap:6px;font-size:13px;color:var(--sub);white-space:nowrap}
 .chk input{width:18px;height:18px;accent-color:var(--accent)}
 .app-meta{font-size:12px;color:var(--sub);margin:6px 0 10px;line-height:1.5}
-.app-list{border:1px solid var(--line);border-radius:16px;overflow:hidden;max-height:440px;overflow-y:auto;background:var(--card)}
+.app-list{border:1px solid var(--line);border-radius:16px;overflow:hidden;max-height:440px;overflow-y:auto;background:var(--card);overscroll-behavior:contain;touch-action:pan-y}
 .app-row{display:flex;align-items:center;gap:12px;padding:11px 13px;border-bottom:1px solid var(--line);font-size:14px}
-.app-row:last-child{border-bottom:0}
+.app-row:last-of-type{border-bottom:0}
 .app-row input[type=checkbox]{width:20px;height:20px;flex:0 0 auto;accent-color:var(--accent)}
 .app-info{min-width:0;flex:1}
 .app-label{font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -98,7 +98,7 @@ pre{background:var(--code);border:1px solid var(--line);border-radius:14px;paddi
     <div class="row">
       <div>
         <div class="title">启用透明代理</div>
-        <div class="sub" id="switchHint">读取状态中…</div>
+        <div class="sub" id="switchHint"><span id="switchDot" class="dot"></span><span id="switchText">读取状态中…</span></div>
       </div>
       <label class="switch"><input id="enableSwitch" type="checkbox"><span class="slider"></span></label>
     </div>
@@ -226,6 +226,10 @@ pre{background:var(--code);border:1px solid var(--line);border-radius:14px;paddi
   var appListLoaded = false;
   var appListGranted = false;
   var appLabels = {};
+  var appLabelsLoaded = false;
+  var appRows = [];
+  var appListSeq = 0;
+  var appSearchTimer = 0;
 
   function hasKsu() {
     return typeof window.ksu !== 'undefined' && window.ksu && typeof window.ksu.exec === 'function';
@@ -300,12 +304,14 @@ pre{background:var(--code);border:1px solid var(--line);border-radius:14px;paddi
     document.getElementById('appModeHint').textContent = text;
   }
 
-  async function loadAppLabels() {
+  async function loadAppLabels(force) {
+    if (appLabelsLoaded && !force) return;
     try {
       var r = await ksuExec('cat /data/adb/ksu-tproxy/apps_labels.json 2>/dev/null');
       var txt = (r.stdout || '').trim();
       if (txt && txt.charAt(0) === '{') appLabels = JSON.parse(txt) || {};
     } catch (e) { appLabels = {}; }
+    appLabelsLoaded = true;
   }
 
   async function loadAppFilter() {
@@ -320,7 +326,8 @@ pre{background:var(--code);border:1px solid var(--line);border-radius:14px;paddi
         if (parts.length === 2 && /^\d+$/.test(parts[1])) appFilterSelected[parts[0]] = parts[1];
       });
       setAppModeRadio(appFilterMode);
-      updateAppHint();
+      if (appRows.length) syncAppChecks();
+      else updateAppHint();
     } catch (e) {
       setMsg('读取应用过滤配置失败：' + (e && e.message ? e.message : e), 'err', appMsgEl);
     }
@@ -335,27 +342,54 @@ pre{background:var(--code);border:1px solid var(--line);border-radius:14px;paddi
     document.getElementById('appCount').textContent = text;
   }
 
-  function renderApps() {
-    var box = document.getElementById('appList');
+  function syncAppChecks() {
+    for (var i = 0; i < appRows.length; i++) {
+      var item = appRows[i];
+      item.cb.checked = !!appFilterSelected[item.app.package];
+    }
+    updateAppCount(currentFilteredApps.length);
+    updateAppHint();
+  }
+
+  function applyAppFilter() {
     var q = (document.getElementById('appSearch').value || '').trim().toLowerCase();
-    var filtered = installedApps.filter(function (a) {
-      if (!q) return true;
-      return a.label.toLowerCase().indexOf(q) >= 0 || a.package.toLowerCase().indexOf(q) >= 0 || a.uid.indexOf(q) >= 0;
-    });
+    var filtered = [];
+    for (var i = 0; i < appRows.length; i++) {
+      var item = appRows[i];
+      var a = item.app;
+      var hit = !q || a.label.toLowerCase().indexOf(q) >= 0 || a.package.toLowerCase().indexOf(q) >= 0 || a.uid.indexOf(q) >= 0;
+      item.row.hidden = !hit;
+      if (hit) filtered.push(a);
+    }
     currentFilteredApps = filtered;
+    var empty = document.getElementById('appEmpty');
+    if (empty) {
+      if (!installedApps.length) {
+        empty.textContent = '没有读取到可代理的应用';
+        empty.hidden = false;
+      } else if (!filtered.length) {
+        empty.textContent = '没有匹配的应用';
+        empty.hidden = false;
+      } else {
+        empty.hidden = true;
+      }
+    }
+    updateAppCount(filtered.length);
+    updateAppHint();
+  }
+
+  function buildAppRows() {
+    var box = document.getElementById('appList');
     var frag = document.createDocumentFragment();
-    filtered.forEach(function (a) {
+    appRows = [];
+    installedApps.forEach(function (a) {
       var row = document.createElement('label');
       row.className = 'app-row';
       var cb = document.createElement('input');
       cb.type = 'checkbox';
       cb.checked = !!appFilterSelected[a.package];
-      cb.addEventListener('change', function () {
-        if (cb.checked) appFilterSelected[a.package] = a.uid;
-        else delete appFilterSelected[a.package];
-        updateAppHint();
-        updateAppCount(filtered.length);
-      });
+      cb.setAttribute('data-pkg', a.package);
+      cb.setAttribute('data-uid', a.uid);
       var info = document.createElement('div');
       info.className = 'app-info';
       var lab = document.createElement('div');
@@ -373,24 +407,24 @@ pre{background:var(--code);border:1px solid var(--line);border-radius:14px;paddi
       row.appendChild(info);
       row.appendChild(uid);
       frag.appendChild(row);
+      appRows.push({ app: a, row: row, cb: cb });
     });
+    var empty = document.createElement('div');
+    empty.className = 'app-empty';
+    empty.id = 'appEmpty';
+    empty.hidden = true;
+    frag.appendChild(empty);
     box.innerHTML = '';
-    if (!filtered.length) {
-      var empty = document.createElement('div');
-      empty.className = 'app-empty';
-      empty.textContent = installedApps.length ? '没有匹配的应用' : '没有读取到可代理的应用';
-      box.appendChild(empty);
-    } else {
-      box.appendChild(frag);
-    }
-    updateAppCount(filtered.length);
-    updateAppHint();
+    box.appendChild(frag);
+    applyAppFilter();
   }
 
   async function loadInstalledApps() {
+    var seq = ++appListSeq;
     var showSystem = document.getElementById('showSystem').checked;
     document.getElementById('appCount').textContent = '读取应用列表中…';
     var r = await ksuExec('pm list packages ' + (showSystem ? '' : '-3 ') + '-U');
+    if (seq !== appListSeq) return;
     if (r.errno !== 0) {
       document.getElementById('appCount').textContent = '应用列表读取失败';
       setMsg((r.stderr || r.stdout || 'pm 执行失败').trim(), 'err', appMsgEl);
@@ -418,7 +452,7 @@ pre{background:var(--code);border:1px solid var(--line);border-radius:14px;paddi
     });
     installedApps = list;
     appListLoaded = true;
-    renderApps();
+    buildAppRows();
   }
 
   function showAppListArea() {
@@ -527,7 +561,8 @@ pre{background:var(--code);border:1px solid var(--line);border-radius:14px;paddi
     else if (status.rules && status.core && status.service) { hint = '运行中，应用流量经代理核心转发'; cls = 'good'; }
     else if (status.service) { hint = '服务启动中，等待核心与规则就绪'; cls = 'warn'; }
     else { hint = '未运行'; cls = 'bad'; }
-    document.getElementById('switchHint').innerHTML = '<span class="dot ' + cls + '"></span>' + hint;
+    document.getElementById('switchDot').className = 'dot ' + cls;
+    document.getElementById('switchText').textContent = hint;
     document.getElementById('topHint').textContent = hint;
     if (!document.getElementById('subUrl').value && status.subscription_url) {
       document.getElementById('subUrl').value = status.subscription_url;
@@ -659,7 +694,7 @@ pre{background:var(--code);border:1px solid var(--line);border-radius:14px;paddi
   });
 
   document.getElementById('btnReloadApps').addEventListener('click', async function () {
-    await loadAppLabels();
+    await loadAppLabels(true);
     await loadInstalledApps();
   });
 
@@ -668,19 +703,31 @@ pre{background:var(--code);border:1px solid var(--line);border-radius:14px;paddi
   });
 
   document.getElementById('appSearch').addEventListener('input', function () {
-    renderApps();
+    clearTimeout(appSearchTimer);
+    appSearchTimer = setTimeout(applyAppFilter, 80);
+  });
+
+  document.getElementById('appList').addEventListener('change', function (ev) {
+    var cb = ev.target;
+    if (!cb || cb.type !== 'checkbox') return;
+    var pkg = cb.getAttribute('data-pkg');
+    if (!pkg) return;
+    if (cb.checked) appFilterSelected[pkg] = cb.getAttribute('data-uid') || '';
+    else delete appFilterSelected[pkg];
+    updateAppHint();
+    updateAppCount(currentFilteredApps.length);
   });
 
   document.getElementById('btnSelectAll').addEventListener('click', function () {
     currentFilteredApps.forEach(function (a) {
       appFilterSelected[a.package] = a.uid;
     });
-    renderApps();
+    syncAppChecks();
   });
 
   document.getElementById('btnClearAll').addEventListener('click', function () {
     appFilterSelected = {};
-    renderApps();
+    syncAppChecks();
   });
 
   document.getElementById('btnSaveApps').addEventListener('click', function () {
@@ -700,9 +747,7 @@ pre{background:var(--code);border:1px solid var(--line);border-radius:14px;paddi
     if (typeof window.ksu.enableEdgeToEdge === 'function') {
       try { window.ksu.enableEdgeToEdge(true); } catch (e) {}
     }
-    await loadStatus(false);
-    await loadLog();
-    await loadAppFilter();
+    await Promise.all([loadStatus(false), loadLog(), loadAppFilter()]);
     setInterval(function () {
       if (!document.hidden && !busy) loadStatus(true);
     }, 30000);

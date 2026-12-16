@@ -10,16 +10,17 @@ Releases：https://github.com/liuqi176/ksu-tproxy/releases
   - 内嵌 **mihomo v1.19.35** 低内存构建（`with_low_memory`，裁剪未使用 outbound）
   - TCP `REDIRECT :7892`、UDP `TPROXY :7893`、DNS `:1053`
   - 默认复用 FlClash `config.yaml`，支持自有 Clash YAML 订阅与定时更新
-  - 内置 WebUI：状态、开关、`rule/global/direct` 模式、订阅更新/移除、定时更新、应用代理黑白名单、重启核心、日志
+  - 内置 WebUI：状态、开关、`rule/global/direct` 模式、订阅更新/移除、定时更新、应用代理黑白名单、重启核心、日志；应用列表常驻 DOM + 事件委托，搜索和勾选不重建节点
 - **app/**：Jetpack Compose + COUI 2.2.0 控制 App
   - 通过 `su -c` 调用 `/data/adb/modules/ksu-tproxy/scripts/tproxy.sh`
   - 控制中心磁贴：显示透明代理运行状态，点击切换启用/停用，长按打开 KSU WebUI 的透明代理页面
   - 应用代理控制页：跟随订阅 / 黑名单 / 白名单，读取已安装第三方应用并保存规则
+  - 运行状态区仅“启用透明代理”可交互，守护服务 / 代理核心 / iptables 规则 / 配置来源 / 订阅更新时间均为只读展示
   - 首次使用请在 KernelSU 管理器 → 超级用户 中手动授予本应用 root
 
 ## 安装
 
-- 模块：下载 `ksu-tproxy-v1.1.15.zip` → KernelSU 管理器 → 模块 → 从本地安装 → 重启
+- 模块：下载 `ksu-tproxy-v1.1.16.zip` → KernelSU 管理器 → 模块 → 从本地安装 → 重启
 - 控制 App：安装 `ksu-tproxy-control.apk`（release 构建，debug 签名）
 - 重启后在 KernelSU 管理器模块页或 KSU WebUI 打开「透明代理」
 
@@ -44,7 +45,7 @@ sh /data/adb/modules/ksu-tproxy/scripts/tproxy.sh set-mode rule
 # 模块（需要 git、go、python3、sha256sum）
 cd module
 ./build_mihomo_lowmem.sh
-./build.sh /tmp/ksu-tproxy-v1.1.15.zip
+./build.sh /tmp/ksu-tproxy-v1.1.16.zip
 
 # 控制 App（JDK 17、Android SDK Platform 37、Gradle wrapper 9.3.1）
 cd app

@@ -519,6 +519,32 @@ private fun formatEpoch(epoch: Long): String {
 }
 
 @Composable
+private fun StatusReadOnlyRow(title: String, summary: String) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 11.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            Text(
+                text = title,
+                style = COUITheme.textStyles.bodyS,
+                color = COUITheme.colorScheme.labelPrimary,
+            )
+            Text(
+                text = summary,
+                style = COUITheme.textStyles.caption,
+                color = COUITheme.colorScheme.labelSecondary,
+            )
+        }
+    }
+}
+
+@Composable
 private fun ProxyScreen() {
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
@@ -642,39 +668,19 @@ private fun ProxyScreen() {
                         )
                     }
                     item {
-                        ArrowPreference(
-                            title = "守护服务",
-                            summary = if (status.service) "运行中" else "未运行",
-                            onClick = { if (!busy) loadAll() },
-                        )
+                        StatusReadOnlyRow("守护服务", if (status.service) "运行中" else "未运行")
                     }
                     item {
-                        ArrowPreference(
-                            title = "代理核心",
-                            summary = if (status.core) "运行中" else "未运行",
-                            onClick = { if (!busy) loadAll() },
-                        )
+                        StatusReadOnlyRow("代理核心", if (status.core) "运行中" else "未运行")
                     }
                     item {
-                        ArrowPreference(
-                            title = "iptables 规则",
-                            summary = if (status.rules) "已加载" else "未加载",
-                            onClick = { if (!busy) loadAll() },
-                        )
+                        StatusReadOnlyRow("iptables 规则", if (status.rules) "已加载" else "未加载")
                     }
                     item {
-                        ArrowPreference(
-                            title = "配置来源",
-                            summary = sourceText(status.source),
-                            onClick = { if (!busy) loadAll() },
-                        )
+                        StatusReadOnlyRow("配置来源", sourceText(status.source))
                     }
                     item {
-                        ArrowPreference(
-                            title = "订阅更新时间",
-                            summary = formatEpoch(status.subscriptionTime),
-                            onClick = { if (!busy) loadAll() },
-                        )
+                        StatusReadOnlyRow("订阅更新时间", formatEpoch(status.subscriptionTime))
                     }
                 }
             }
