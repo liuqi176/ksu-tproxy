@@ -16,7 +16,7 @@
 | [Android Jetpack Compose](https://developer.android.com/jetpack/compose) / [AndroidX](https://developer.android.com/jetpack/androidx) | Compose runtime、foundation、UI、Activity Compose | Apache-2.0 | https://developer.android.com/jetpack |
 | [Kotlin](https://kotlinlang.org/) | Android App 语言与运行时标准库（Kotlin 2.4.10） | Apache-2.0 | https://kotlinlang.org/ |
 | [kotlinx-coroutines](https://github.com/Kotlin/kotlinx.coroutines) | 控制 App 异步任务与状态刷新（`kotlinx-coroutines-android` 1.9.0） | Apache-2.0 | https://github.com/Kotlin/kotlinx.coroutines |
-| [suqi8/coui](https://github.com/suqi8/coui) | Android 控制 App 的 UI 组件库（COUI 2.1.0：`coui-ui`、`coui-preference`，自动带入 `coui-core` / `coui-squircle` / `coui-shader`） | Apache-2.0 | https://github.com/suqi8/coui |
-| [material-kolor / material-color-utilities](https://github.com/material-kolor/material-color-utilities) | COUI 的主题与动态配色传递依赖（`com.materialkolor:material-color-utilities:5.0.0`） | Apache-2.0 | https://github.com/material-kolor/material-color-utilities |
+| [suqi8/coui](https://github.com/suqi8/coui) | Android 控制 App 的 UI 组件库（COUI 2.2.0：`coui-ui`、`coui-preference`，自动带入 `coui-core` / `coui-squircle` / `coui-shader`） | Apache-2.0 | https://github.com/suqi8/coui |
+| [material-kolor / material-color-utilities](https://github.com/material-kolor/material-color-utilities) | COUI 的主题与动态配色传递依赖（`com.materialkolor:material-color-utilities:6.1.0`） | Apache-2.0 | https://github.com/material-kolor/material-color-utilities |
 
 说明：本仓库自身代码以 GPL-3.0 发布。各第三方组件仍遵循其各自的许可证；发布二进制时请附带或链接其对应许可证与源码获取方式（见根目录 `README.md`）。

@@ -12,8 +12,8 @@ android {
         applicationId = "com.dsh.ksu.tproxy"
         minSdk = 26
         targetSdk = 36
-        versionCode = 2
-        versionName = "1.1.4"
+        versionCode = 3
+        versionName = "1.1.5"
     }
 
     buildTypes {
@@ -46,6 +46,6 @@ dependencies {
     implementation("androidx.compose.foundation:foundation:1.11.4")
     implementation("androidx.compose.runtime:runtime:1.11.4")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
-    implementation("io.github.suqi8.coui.kmp:coui-ui:2.1.0")
-    implementation("io.github.suqi8.coui.kmp:coui-preference:2.1.0")
+    implementation("io.github.suqi8.coui.kmp:coui-ui:2.2.0")
+    implementation("io.github.suqi8.coui.kmp:coui-preference:2.2.0")
 }

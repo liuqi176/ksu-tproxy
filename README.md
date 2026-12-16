@@ -11,7 +11,7 @@ Releases：https://github.com/liuqi176/ksu-tproxy/releases
   - TCP `REDIRECT :7892`、UDP `TPROXY :7893`、DNS `:1053`
   - 默认复用 FlClash `config.yaml`，支持自有 Clash YAML 订阅与定时更新
   - 内置 WebUI：状态、开关、`rule/global/direct` 模式、订阅更新/移除、定时更新、重启核心、日志
-- **app/**：Jetpack Compose + COUI 2.1.0 控制 App
+- **app/**：Jetpack Compose + COUI 2.2.0 控制 App
   - 通过 `su -c` 调用 `/data/adb/modules/ksu-tproxy/scripts/tproxy.sh`
   - 首次操作时由 KernelSU 弹出 root 授权
 
