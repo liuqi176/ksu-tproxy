@@ -57,13 +57,9 @@ cd app
 
 - [MetaCubeX/mihomo](https://github.com/MetaCubeX/mihomo) — 透明代理核心（MIT）；模块发布包含基于 `v1.19.35` 源码自编译的 Android arm64 低内存二进制
 - [Go](https://go.dev/) — mihomo 二进制内嵌的 Go 运行时与标准库（BSD-3-Clause）
-- [tiann/KernelSU](https://github.com/tiann/KernelSU) — 模块机制、WebUI 与 `ksu.exec` 接口（GPL-3.0）
-- [KernelSU WebUI JS API](https://www.npmjs.com/package/kernelsu) — WebUI `ksu.exec` 调用方式参考
-- [concord-net/FlClash](https://github.com/concord-net/FlClash) — 默认 `config.yaml` 兼容来源（GPL-3.0）
 - [suqi8/coui](https://github.com/suqi8/coui) — 控制 App UI 组件库（Apache-2.0）
 - AndroidX / Jetpack Compose（Apache-2.0）
 - Kotlin / kotlinx-coroutines（Apache-2.0）
-- Gradle / Android Gradle Plugin（Apache-2.0）
 - material-kolor / material-color-utilities（Apache-2.0）
 
 ## 许可证
