@@ -68,6 +68,7 @@ import org.json.JSONObject
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 
 internal const val CTRL = "/data/adb/modules/ksu-tproxy/scripts/tproxy.sh"
@@ -109,6 +110,7 @@ private data class AppEntry(
 private object AppListCache {
     @Volatile
     var apps: List<AppEntry>? = null
+    val labels = ConcurrentHashMap<String, String>()
 }
 
 private fun parseAppFilter(raw: String): Pair<String, Map<String, String>> {
@@ -138,16 +140,11 @@ private fun loadInstalledAppEntries(context: Context): List<AppEntry> {
         for (app in pm.getInstalledApplications(0)) {
             if (app.flags and ApplicationInfo.FLAG_SYSTEM != 0) continue
             if (app.uid <= 0 || app.uid >= 20000) continue
-            val label = try {
-                pm.getApplicationLabel(app).toString()
-            } catch (_: Exception) {
-                app.packageName
-            }
-            result.add(AppEntry(app.packageName, app.uid.toString(), label))
+            result.add(AppEntry(app.packageName, app.uid.toString(), app.packageName))
         }
     } catch (_: Exception) {
     }
-    result.sortWith(compareBy({ it.label.lowercase() }, { it.packageName }))
+    result.sortBy { it.packageName }
     AppListCache.apps = result
     return result
 }
@@ -225,7 +222,7 @@ private fun AppFilterScreen(onBack: () -> Unit) {
     val filtered = remember(apps, query) {
         val q = query.trim().lowercase()
         if (q.isEmpty()) apps else apps.filter {
-            it.label.lowercase().contains(q) ||
+            (AppListCache.labels[it.packageName] ?: it.label).lowercase().contains(q) ||
                 it.packageName.lowercase().contains(q) ||
                 it.uid.contains(q)
         }
@@ -368,6 +365,27 @@ private fun AppFilterScreen(onBack: () -> Unit) {
                 ) {
                     items(filtered, key = { it.packageName }) { app ->
                         val checked = selected.containsKey(app.packageName)
+                        var label by remember(app.packageName) {
+                            mutableStateOf(AppListCache.labels[app.packageName] ?: app.packageName)
+                        }
+                        LaunchedEffect(app.packageName) {
+                            val cached = AppListCache.labels[app.packageName]
+                            if (cached != null) {
+                                label = cached
+                                return@LaunchedEffect
+                            }
+                            val loaded = withContext(Dispatchers.IO) {
+                                try {
+                                    val pm = context.packageManager
+                                    val info = pm.getApplicationInfo(app.packageName, 0)
+                                    pm.getApplicationLabel(info).toString()
+                                } catch (_: Exception) {
+                                    app.packageName
+                                }
+                            }
+                            AppListCache.labels[app.packageName] = loaded
+                            label = loaded
+                        }
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -391,7 +409,7 @@ private fun AppFilterScreen(onBack: () -> Unit) {
                                     .padding(start = 10.dp),
                             ) {
                                 Text(
-                                    text = app.label,
+                                    text = label,
                                     style = COUITheme.textStyles.bodyS,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,

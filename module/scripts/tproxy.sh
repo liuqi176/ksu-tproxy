@@ -32,6 +32,7 @@ APP_LIST_FILE="$RUNDIR/apps_selected"
 APP_TMP_FILE="$RUNDIR/apps_selected.tmp"
 RULES_MODE_FILE="$RUNDIR/rules_mode"
 RULES_UIDS_FILE="$RUNDIR/rules_uids"
+RULES_STATE_FILE="$RUNDIR/rules.state"
 DEFAULT_SUB_INTERVAL=21600
 SUB_RETRY_DELAY=900
 GEODIR=/data/user/0/com.follow.clash/files
@@ -317,7 +318,10 @@ print_status_json() {
   core=0
   core_alive && core=1
   rule=0
-  rules_present && rule=1
+  if [ -f "$RULES_STATE_FILE" ]; then
+    IFS= read -r rule < "$RULES_STATE_FILE" 2>/dev/null || rule=0
+    case "$rule" in 1) ;; *) rule=0 ;; esac
+  fi
   src_kind=$(current_source)
   url=""
   if [ -f "$SUB_URL_FILE" ]; then
@@ -627,6 +631,7 @@ cleanup_rules() {
   while $IP rule del fwmark "$MARK" lookup "$TABLE" 2>/dev/null; do :; done
   while $IP route del local 0.0.0.0/0 dev lo table "$TABLE" 2>/dev/null; do :; done
   rm -f "$RULES_MODE_FILE" "$RULES_UIDS_FILE"
+  printf '0\n' > "$RULES_STATE_FILE"
 }
 
 apply_rules() {
@@ -729,6 +734,7 @@ apply_rules() {
   $IP route replace local 0.0.0.0/0 dev lo table "$TABLE"
   printf '%s\n' "$APP_MODE" > "$RULES_MODE_FILE"
   printf '%s\n' "$APP_UIDS" > "$RULES_UIDS_FILE"
+  printf '1\n' > "$RULES_STATE_FILE"
 }
 
 rules_present() {
@@ -834,6 +840,7 @@ rules_present() {
 
 ensure_rules() {
   if rules_present; then
+    printf '1\n' > "$RULES_STATE_FILE"
     return 0
   fi
   if ! rules_lock; then
@@ -842,6 +849,7 @@ ensure_rules() {
   fi
   if rules_present; then
     rules_unlock
+    printf '1\n' > "$RULES_STATE_FILE"
     return 0
   fi
   cleanup_rules
@@ -849,6 +857,7 @@ ensure_rules() {
   if rules_present; then
     log "rules applied"
     rules_unlock
+    printf '1\n' > "$RULES_STATE_FILE"
     return 0
   fi
   log "rules apply failed"
@@ -932,6 +941,7 @@ service_loop() {
   rules_active=0
   if rules_present; then
     rules_active=1
+    printf '1\n' > "$RULES_STATE_FILE"
   fi
 
   while true; do
