@@ -52,6 +52,29 @@ select:focus{border-color:var(--accent)}
 pre{background:var(--code);border:1px solid var(--line);border-radius:12px;padding:10px;margin:0;font-size:11.5px;line-height:1.45;overflow:auto;max-height:280px;white-space:pre-wrap;word-break:break-word;color:var(--text)}
 .dot{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:6px;vertical-align:1px;background:var(--sub)}
 .dot.good{background:var(--good)} .dot.warn{background:var(--warn)} .dot.bad{background:var(--bad)}
+.tabs{display:flex;gap:8px;margin:0 4px 12px}
+.tab{flex:1;background:transparent;border:1px solid var(--line);padding:9px 10px;font-size:13.5px}
+.tab.active{background:var(--accent);border-color:var(--accent);color:#fff}
+.mode-row{display:flex;align-items:flex-start;gap:10px;padding:10px 0;border-bottom:1px solid var(--line);font-size:13.5px;line-height:1.4}
+.mode-row:last-child{border-bottom:0}
+.mode-row input[type=radio]{margin:3px 0 0;width:16px;height:16px;flex:0 0 auto;accent-color:var(--accent)}
+.mode-desc{color:var(--sub);font-size:12px;display:block;margin-top:2px}
+.app-toolbar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:8px}
+input[type=search]{flex:1 1 160px;min-width:120px;font:inherit;font-size:14px;padding:9px 11px;border:1px solid var(--line);border-radius:11px;background:var(--bg);color:var(--text);outline:none}
+input[type=search]:focus{border-color:var(--accent)}
+.chk{display:flex;align-items:center;gap:5px;font-size:12.5px;color:var(--sub);white-space:nowrap}
+.chk input{width:16px;height:16px;accent-color:var(--accent)}
+.app-meta{font-size:12px;color:var(--sub);margin:6px 0 8px;line-height:1.45}
+.app-list{border:1px solid var(--line);border-radius:12px;overflow:hidden;max-height:440px;overflow-y:auto;background:var(--card)}
+.app-row{display:flex;align-items:center;gap:10px;padding:9px 11px;border-bottom:1px solid var(--line);font-size:13.5px}
+.app-row:last-child{border-bottom:0}
+.app-row input[type=checkbox]{width:18px;height:18px;flex:0 0 auto;accent-color:var(--accent)}
+.app-info{min-width:0;flex:1}
+.app-label{font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.app-pkg{font-size:11.5px;color:var(--sub);word-break:break-all}
+.app-uid{font-size:11.5px;color:var(--sub);flex:0 0 auto}
+.app-empty{padding:18px 12px;text-align:center;color:var(--sub);font-size:13px}
+.hint-box{background:var(--bg);border:1px solid var(--line);border-radius:12px;padding:10px 11px;font-size:12.5px;color:var(--sub);margin-top:8px}
 </style>
 </head>
 <body>
@@ -64,6 +87,12 @@ pre{background:var(--code);border:1px solid var(--line);border-radius:12px;paddi
     <button id="btnRefresh">刷新</button>
   </header>
 
+  <nav class="tabs">
+    <button id="tabHome" class="tab active" data-page="home">状态</button>
+    <button id="tabApps" class="tab" data-page="apps">应用代理</button>
+  </nav>
+
+  <div id="pageHome">
   <section class="card">
     <div class="row">
       <div>
@@ -123,6 +152,59 @@ pre{background:var(--code);border:1px solid var(--line);border-radius:12px;paddi
     <div class="card-title">运行日志 <button id="btnLog" class="link">刷新日志</button></div>
     <pre id="log">读取中…</pre>
   </section>
+  </div>
+
+  <div id="pageApps" hidden>
+    <section class="card">
+      <div class="card-title">应用代理控制</div>
+      <label class="mode-row">
+        <input type="radio" name="appMode" value="off" checked>
+        <span>跟随订阅代理规则（默认）
+          <span class="mode-desc">所有应用按当前订阅规则分流，不做应用过滤。</span>
+        </span>
+      </label>
+      <label class="mode-row">
+        <input type="radio" name="appMode" value="blacklist">
+        <span>黑名单模式
+          <span class="mode-desc">勾选的应用不走代理（直连），其余应用跟随订阅规则。</span>
+        </span>
+      </label>
+      <label class="mode-row">
+        <input type="radio" name="appMode" value="whitelist">
+        <span>白名单模式
+          <span class="mode-desc">仅勾选的应用走代理，其他应用全部直连。</span>
+        </span>
+      </label>
+      <div class="hint-box" id="appModeHint">当前：跟随订阅代理规则</div>
+    </section>
+
+    <section class="card">
+      <div class="card-title">应用列表 <span class="sub" id="appStateHint"></span></div>
+      <div id="appPermissionGate">
+        <div class="title">申请读取手机应用列表</div>
+        <div class="sub" style="margin-top:6px">读取已安装应用的包名、UID 与名称，用于生成应用黑白名单规则；数据仅在本机处理。</div>
+        <div class="btns" style="margin-top:12px">
+          <button id="btnGrantApps" class="primary">申请读取应用列表</button>
+        </div>
+        <div class="msg" id="appGateMsg"></div>
+      </div>
+      <div id="appListArea" hidden>
+        <div class="app-toolbar">
+          <input id="appSearch" type="search" placeholder="搜索应用名或包名" autocomplete="off">
+          <label class="chk"><input id="showSystem" type="checkbox"> 显示系统应用</label>
+          <button id="btnReloadApps">重新读取</button>
+        </div>
+        <div class="app-meta" id="appCount">读取中…</div>
+        <div class="app-list" id="appList"></div>
+        <div class="btns" style="margin-top:10px">
+          <button id="btnSelectAll">全选当前筛选</button>
+          <button id="btnClearAll">清空勾选</button>
+          <button id="btnSaveApps" class="primary">保存并应用</button>
+        </div>
+        <div class="msg" id="appMsg"></div>
+      </div>
+    </section>
+  </div>
 </div>
 <script>
 (function () {
@@ -134,6 +216,15 @@ pre{background:var(--code);border:1px solid var(--line);border-radius:12px;paddi
   var lastStatusRaw = '';
   var msgEl = document.getElementById('msg');
   var modeMsgEl = document.getElementById('modeMsg');
+  var appMsgEl = document.getElementById('appMsg');
+  var appGateMsgEl = document.getElementById('appGateMsg');
+  var appFilterMode = 'off';
+  var appFilterSelected = {};
+  var installedApps = [];
+  var currentFilteredApps = [];
+  var appListLoaded = false;
+  var appListGranted = false;
+  var appLabels = {};
 
   function hasKsu() {
     return typeof window.ksu !== 'undefined' && window.ksu && typeof window.ksu.exec === 'function';
@@ -185,6 +276,219 @@ pre{background:var(--code);border:1px solid var(--line);border-radius:12px;paddi
     if (mode === 'global') return '全局模式';
     if (mode === 'direct') return '直连模式';
     return '规则模式';
+  }
+
+  function getAppModeRadio() {
+    var el = document.querySelector('input[name="appMode"]:checked');
+    return el ? el.value : 'off';
+  }
+
+  function setAppModeRadio(mode) {
+    var el = document.querySelector('input[name="appMode"][value="' + mode + '"]');
+    if (el) el.checked = true;
+  }
+
+  function updateAppHint() {
+    var mode = getAppModeRadio();
+    var n = Object.keys(appFilterSelected).length;
+    var text;
+    if (!n) text = '当前：未勾选应用，默认跟随订阅代理规则';
+    else if (mode === 'blacklist') text = '当前：黑名单模式，已选 ' + n + ' 个应用直连（其余跟随订阅规则）';
+    else if (mode === 'whitelist') text = '当前：白名单模式，已选 ' + n + ' 个应用走代理（其余直连）';
+    else text = '当前：跟随订阅代理规则（已勾选 ' + n + ' 个应用，仅切换到黑白名单后生效）';
+    document.getElementById('appModeHint').textContent = text;
+  }
+
+  async function loadAppLabels() {
+    try {
+      var r = await ksuExec('cat /data/adb/ksu-tproxy/apps_labels.json 2>/dev/null');
+      var txt = (r.stdout || '').trim();
+      if (txt && txt.charAt(0) === '{') appLabels = JSON.parse(txt) || {};
+    } catch (e) { appLabels = {}; }
+  }
+
+  async function loadAppFilter() {
+    try {
+      var r = await ksuExec('/system/bin/sh ' + CTRL + ' get-app-filter');
+      var line = (r.stdout || '').trim().split('\n').pop();
+      var j = JSON.parse(line);
+      appFilterMode = j.mode || 'off';
+      appFilterSelected = {};
+      (j.apps || []).forEach(function (item) {
+        var parts = String(item).split('|');
+        if (parts.length === 2 && /^\d+$/.test(parts[1])) appFilterSelected[parts[0]] = parts[1];
+      });
+      setAppModeRadio(appFilterMode);
+      updateAppHint();
+    } catch (e) {
+      setMsg('读取应用过滤配置失败：' + (e && e.message ? e.message : e), 'err', appMsgEl);
+    }
+  }
+
+  function updateAppCount(filteredCount) {
+    var selected = Object.keys(appFilterSelected).length;
+    var text = '已读取 ' + installedApps.length + ' 个应用';
+    if (filteredCount !== undefined) text += '，当前显示 ' + filteredCount + ' 个';
+    text += '，已勾选 ' + selected + ' 个。';
+    if (!Object.keys(appLabels).length) text += ' 可用搜索框按包名或 UID 筛选。';
+    document.getElementById('appCount').textContent = text;
+  }
+
+  function renderApps() {
+    var box = document.getElementById('appList');
+    var q = (document.getElementById('appSearch').value || '').trim().toLowerCase();
+    var filtered = installedApps.filter(function (a) {
+      if (!q) return true;
+      return a.label.toLowerCase().indexOf(q) >= 0 || a.package.toLowerCase().indexOf(q) >= 0 || a.uid.indexOf(q) >= 0;
+    });
+    currentFilteredApps = filtered;
+    var frag = document.createDocumentFragment();
+    filtered.forEach(function (a) {
+      var row = document.createElement('label');
+      row.className = 'app-row';
+      var cb = document.createElement('input');
+      cb.type = 'checkbox';
+      cb.checked = !!appFilterSelected[a.package];
+      cb.addEventListener('change', function () {
+        if (cb.checked) appFilterSelected[a.package] = a.uid;
+        else delete appFilterSelected[a.package];
+        updateAppHint();
+        updateAppCount(filtered.length);
+      });
+      var info = document.createElement('div');
+      info.className = 'app-info';
+      var lab = document.createElement('div');
+      lab.className = 'app-label';
+      lab.textContent = a.label;
+      var pkg = document.createElement('div');
+      pkg.className = 'app-pkg';
+      pkg.textContent = a.package;
+      info.appendChild(lab);
+      info.appendChild(pkg);
+      var uid = document.createElement('div');
+      uid.className = 'app-uid';
+      uid.textContent = 'UID ' + a.uid;
+      row.appendChild(cb);
+      row.appendChild(info);
+      row.appendChild(uid);
+      frag.appendChild(row);
+    });
+    box.innerHTML = '';
+    if (!filtered.length) {
+      var empty = document.createElement('div');
+      empty.className = 'app-empty';
+      empty.textContent = installedApps.length ? '没有匹配的应用' : '没有读取到可代理的应用';
+      box.appendChild(empty);
+    } else {
+      box.appendChild(frag);
+    }
+    updateAppCount(filtered.length);
+    updateAppHint();
+  }
+
+  async function loadInstalledApps() {
+    var showSystem = document.getElementById('showSystem').checked;
+    document.getElementById('appCount').textContent = '读取应用列表中…';
+    var r = await ksuExec('pm list packages ' + (showSystem ? '' : '-3 ') + '-U');
+    if (r.errno !== 0) {
+      document.getElementById('appCount').textContent = '应用列表读取失败';
+      setMsg((r.stderr || r.stdout || 'pm 执行失败').trim(), 'err', appMsgEl);
+      return;
+    }
+    var seen = {};
+    var list = [];
+    (r.stdout || '').split('\n').forEach(function (line) {
+      var m = /^package:(\S+)\s+uid:(\S+)/.exec(line.trim());
+      if (!m) return;
+      var pkg = m[1];
+      var uidPart = m[2].split(',')[0];
+      if (!/^\d+$/.test(uidPart)) return;
+      var uid = Number(uidPart);
+      if (uid <= 0 || uid >= 20000) return;
+      if (seen[pkg]) return;
+      seen[pkg] = true;
+      list.push({package: pkg, uid: String(uid), label: appLabels[pkg] || pkg});
+    });
+    list.sort(function (a, b) {
+      var an = a.label.toLowerCase(), bn = b.label.toLowerCase();
+      if (an < bn) return -1;
+      if (an > bn) return 1;
+      return a.package < b.package ? -1 : 1;
+    });
+    installedApps = list;
+    appListLoaded = true;
+    renderApps();
+  }
+
+  function showAppListArea() {
+    document.getElementById('appPermissionGate').hidden = true;
+    document.getElementById('appListArea').hidden = false;
+  }
+
+  async function grantAppListPermission() {
+    appListGranted = true;
+    try { localStorage.setItem('ksu_tproxy_apps_allowed', '1'); } catch (e) {}
+    showAppListArea();
+    setMsg('', '', appGateMsgEl);
+    await loadAppLabels();
+    await loadAppFilter();
+    await loadInstalledApps();
+  }
+
+  async function ensureAppsPageLoaded() {
+    if (!appListGranted) {
+      try { appListGranted = localStorage.getItem('ksu_tproxy_apps_allowed') === '1'; } catch (e) {}
+    }
+    if (!appListGranted) return;
+    showAppListArea();
+    if (!appListLoaded) {
+      await loadAppLabels();
+      await loadAppFilter();
+      await loadInstalledApps();
+    } else {
+      await loadAppFilter();
+      updateAppHint();
+    }
+  }
+
+  function switchPage(page) {
+    var home = page === 'home';
+    document.getElementById('pageHome').hidden = !home;
+    document.getElementById('pageApps').hidden = home;
+    document.getElementById('tabHome').classList.toggle('active', home);
+    document.getElementById('tabApps').classList.toggle('active', !home);
+    if (!home) ensureAppsPageLoaded();
+  }
+
+  async function saveAppFilter() {
+    if (busy) return;
+    var mode = getAppModeRadio();
+    if (Object.keys(appFilterSelected).length === 0) mode = 'off';
+    var lines = Object.keys(appFilterSelected).map(function (pkg) {
+      return pkg + '|' + appFilterSelected[pkg];
+    });
+    var content = lines.join('\n');
+    var cmd = "cat > /data/adb/ksu-tproxy/apps_selected.tmp <<'__KSU_APP_LIST__'\n" + content +
+      "\n__KSU_APP_LIST__\n/system/bin/sh " + CTRL + " set-app-filter " + mode;
+    setBusy(true);
+    setMsg('保存应用中…', '', appMsgEl);
+    try {
+      var r = await ksuExec(cmd);
+      var out = ((r.stdout || '') + (r.stderr || '')).trim();
+      if (r.errno !== 0) {
+        setMsg(out || ('保存失败，退出码 ' + r.errno), 'err', appMsgEl);
+      } else {
+        var last = out.split('\n').filter(function (x) { return x.trim(); }).pop() || '保存完成';
+        setMsg(last.replace(/^OK\s*/, ''), 'ok', appMsgEl);
+        await loadAppFilter();
+        await loadStatus(true);
+      }
+    } catch (e) {
+      setMsg(String(e && e.message ? e.message : e), 'err', appMsgEl);
+    } finally {
+      setBusy(false);
+      paint();
+    }
   }
 
   function paint() {
@@ -262,7 +566,7 @@ pre{background:var(--code);border:1px solid var(--line);border-radius:12px;paddi
 
   function setBusy(v) {
     busy = v;
-    ['enableSwitch','btnUpdate','btnRemove','btnRestart','btnRefresh','btnLog','btnSetInterval','subInterval','btnModeRule','btnModeGlobal','btnModeDirect'].forEach(function (id) {
+    ['enableSwitch','btnUpdate','btnRemove','btnRestart','btnRefresh','btnLog','btnSetInterval','subInterval','btnModeRule','btnModeGlobal','btnModeDirect','btnGrantApps','btnReloadApps','btnSelectAll','btnClearAll','btnSaveApps','appSearch','showSystem'].forEach(function (id) {
       document.getElementById(id).disabled = v;
     });
   }
@@ -344,6 +648,48 @@ pre{background:var(--code);border:1px solid var(--line);border-radius:12px;paddi
     runOp('切换代理模式', '/system/bin/sh ' + CTRL + ' set-mode direct', [1500, 4000, 6000], modeMsgEl);
   });
 
+  document.getElementById('tabHome').addEventListener('click', function () { switchPage('home'); });
+  document.getElementById('tabApps').addEventListener('click', function () { switchPage('apps'); });
+
+  document.getElementById('btnGrantApps').addEventListener('click', function () {
+    grantAppListPermission().catch(function (e) {
+      setMsg(String(e && e.message ? e.message : e), 'err', appGateMsgEl);
+    });
+  });
+
+  document.getElementById('btnReloadApps').addEventListener('click', async function () {
+    await loadAppLabels();
+    await loadInstalledApps();
+  });
+
+  document.getElementById('showSystem').addEventListener('change', function () {
+    loadInstalledApps();
+  });
+
+  document.getElementById('appSearch').addEventListener('input', function () {
+    renderApps();
+  });
+
+  document.getElementById('btnSelectAll').addEventListener('click', function () {
+    currentFilteredApps.forEach(function (a) {
+      appFilterSelected[a.package] = a.uid;
+    });
+    renderApps();
+  });
+
+  document.getElementById('btnClearAll').addEventListener('click', function () {
+    appFilterSelected = {};
+    renderApps();
+  });
+
+  document.getElementById('btnSaveApps').addEventListener('click', function () {
+    saveAppFilter();
+  });
+
+  Array.prototype.forEach.call(document.querySelectorAll('input[name="appMode"]'), function (el) {
+    el.addEventListener('change', updateAppHint);
+  });
+
   (async function init() {
     if (!hasKsu()) {
       setMsg('未检测到 KernelSU WebUI 桥接（ksu.exec）。请在 KernelSU 管理器的模块 WebUI 中打开。', 'err');
@@ -355,6 +701,7 @@ pre{background:var(--code);border:1px solid var(--line);border-radius:12px;paddi
     }
     await loadStatus(false);
     await loadLog();
+    await loadAppFilter();
     setInterval(function () {
       if (!document.hidden && !busy) loadStatus(true);
     }, 30000);

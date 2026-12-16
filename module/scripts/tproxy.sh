@@ -27,6 +27,11 @@ SUB_LAST_TRY_FILE="$RUNDIR/subscription_last_try"
 SUB_LOCK="$RUNDIR/subscription.lock"
 MODE_FILE="$RUNDIR/mode"
 SIG_FILE="$RUNDIR/source.sig"
+APP_MODE_FILE="$RUNDIR/app_mode"
+APP_LIST_FILE="$RUNDIR/apps_selected"
+APP_TMP_FILE="$RUNDIR/apps_selected.tmp"
+RULES_MODE_FILE="$RUNDIR/rules_mode"
+RULES_UIDS_FILE="$RUNDIR/rules_uids"
 DEFAULT_SUB_INTERVAL=21600
 SUB_RETRY_DELAY=900
 GEODIR=/data/user/0/com.follow.clash/files
@@ -42,8 +47,8 @@ MARK=0x1e2
 CORE_MARK=0x1000000
 TABLE=100
 
-IPT=/system/bin/iptables
-IPT6=/system/bin/ip6tables
+IPT="/system/bin/iptables -w 1"
+IPT6="/system/bin/ip6tables -w 1"
 IPTSAVE=/system/bin/iptables-save
 IP6TSAVE=/system/bin/ip6tables-save
 IP=/system/bin/ip
@@ -78,6 +83,35 @@ pkg_uid() {
   else
     echo 0
   fi
+}
+
+read_app_mode() {
+  _am=off
+  if [ -f "$APP_MODE_FILE" ]; then
+    IFS= read -r _am < "$APP_MODE_FILE" 2>/dev/null || _am=off
+  fi
+  case "$_am" in
+    blacklist|whitelist) ;;
+    *) echo off; return 0 ;;
+  esac
+  [ -s "$APP_LIST_FILE" ] || { echo off; return 0; }
+  echo "$_am"
+}
+
+selected_app_uids() {
+  _am=$(read_app_mode)
+  [ "$_am" = "off" ] && { echo ""; return 0; }
+  _uids=""
+  if [ -f "$APP_LIST_FILE" ]; then
+    while IFS='|' read -r _pkg _uid; do
+      case "$_pkg" in ''|'#'*) continue ;; esac
+      case "$_uid" in ''|*[!0-9]*) continue ;; esac
+      [ "$_uid" -gt 0 ] || continue
+      case " $_uids " in *" $_uid "*) continue ;; esac
+      _uids="$_uids $_uid"
+    done < "$APP_LIST_FILE"
+  fi
+  echo "${_uids# }"
 }
 
 core_alive() {
@@ -541,7 +575,37 @@ remove_subscription() {
   echo "OK 已移除订阅，回退到 FlClash 配置"
 }
 
+rules_lock() {
+  _i=0
+  while ! mkdir "$RUNDIR/rules.lock" 2>/dev/null; do
+    _i=$((_i + 1))
+    [ "$_i" -ge 50 ] && return 1
+    sleep 0.1
+  done
+  return 0
+}
+
+rules_unlock() {
+  rmdir "$RUNDIR/rules.lock" 2>/dev/null
+}
+
 cleanup_rules() {
+  _pmode=$(cat "$RULES_MODE_FILE" 2>/dev/null)
+  _puids=$(cat "$RULES_UIDS_FILE" 2>/dev/null)
+  if [ "$_pmode" = "whitelist" ]; then
+    for _u in $_puids; do
+      while $IPT -t nat -D OUTPUT -p tcp -m owner --uid-owner "$_u" -j KSU_TPROXY_NAT 2>/dev/null; do :; done
+      while $IPT -t nat -D OUTPUT -p tcp --dport 53 -m owner --uid-owner "$_u" -j KSU_TPROXY_DNS 2>/dev/null; do :; done
+      while $IPT -t nat -D OUTPUT -p udp --dport 53 -m owner --uid-owner "$_u" -j KSU_TPROXY_DNS 2>/dev/null; do :; done
+      while $IPT -t mangle -D OUTPUT -p udp -m owner --uid-owner "$_u" -j KSU_TPROXY_MARK 2>/dev/null; do :; done
+      while $IPT6 -t filter -D OUTPUT -m owner --uid-owner "$_u" -j KSU_TPROXY_V6 2>/dev/null; do :; done
+    done
+  elif [ "$_pmode" = "blacklist" ]; then
+    for _u in $_puids; do
+      while $IPT -t nat -D OUTPUT -m owner --uid-owner "$_u" -j RETURN 2>/dev/null; do :; done
+      while $IPT -t mangle -D OUTPUT -p udp -m owner --uid-owner "$_u" -j RETURN 2>/dev/null; do :; done
+    done
+  fi
   while $IPT -t nat -D OUTPUT -p udp --dport 53 -m owner --uid-owner "$UID_RANGE" -j KSU_TPROXY_DNS 2>/dev/null; do :; done
   while $IPT -t nat -D OUTPUT -p tcp --dport 53 -m owner --uid-owner "$UID_RANGE" -j KSU_TPROXY_DNS 2>/dev/null; do :; done
   while $IPT -t nat -D OUTPUT -p tcp -m owner --uid-owner "$UID_RANGE" -j KSU_TPROXY_NAT 2>/dev/null; do :; done
@@ -562,10 +626,14 @@ cleanup_rules() {
 
   while $IP rule del fwmark "$MARK" lookup "$TABLE" 2>/dev/null; do :; done
   while $IP route del local 0.0.0.0/0 dev lo table "$TABLE" 2>/dev/null; do :; done
+  rm -f "$RULES_MODE_FILE" "$RULES_UIDS_FILE"
 }
 
 apply_rules() {
   PROXY_UID=$(proxy_uid)
+  APP_MODE=$(read_app_mode)
+  APP_UIDS=$(selected_app_uids)
+  [ -n "$APP_UIDS" ] || APP_MODE=off
   mkdir -p "$RUNDIR"
 
   $IPT -t nat -N KSU_TPROXY_DNS 2>/dev/null
@@ -587,10 +655,23 @@ apply_rules() {
   $IPT -t nat -A KSU_TPROXY_NAT -p tcp --dport 53 -j RETURN
   $IPT -t nat -A KSU_TPROXY_NAT -p tcp -j REDIRECT --to-ports "$REDIR_PORT"
 
-  # Order after the three inserts: UDP53, TCP53, app TCP chain.
-  $IPT -t nat -I OUTPUT 1 -p tcp -m owner --uid-owner "$UID_RANGE" -j KSU_TPROXY_NAT
-  $IPT -t nat -I OUTPUT 1 -p tcp --dport 53 -m owner --uid-owner "$UID_RANGE" -j KSU_TPROXY_DNS
-  $IPT -t nat -I OUTPUT 1 -p udp --dport 53 -m owner --uid-owner "$UID_RANGE" -j KSU_TPROXY_DNS
+  if [ "$APP_MODE" = "whitelist" ]; then
+    for u in $APP_UIDS; do
+      $IPT -t nat -I OUTPUT 1 -p tcp -m owner --uid-owner "$u" -j KSU_TPROXY_NAT
+      $IPT -t nat -I OUTPUT 1 -p tcp --dport 53 -m owner --uid-owner "$u" -j KSU_TPROXY_DNS
+      $IPT -t nat -I OUTPUT 1 -p udp --dport 53 -m owner --uid-owner "$u" -j KSU_TPROXY_DNS
+    done
+  else
+    # Order after the three inserts: UDP53, TCP53, app TCP chain.
+    $IPT -t nat -I OUTPUT 1 -p tcp -m owner --uid-owner "$UID_RANGE" -j KSU_TPROXY_NAT
+    $IPT -t nat -I OUTPUT 1 -p tcp --dport 53 -m owner --uid-owner "$UID_RANGE" -j KSU_TPROXY_DNS
+    $IPT -t nat -I OUTPUT 1 -p udp --dport 53 -m owner --uid-owner "$UID_RANGE" -j KSU_TPROXY_DNS
+    if [ "$APP_MODE" = "blacklist" ]; then
+      for u in $APP_UIDS; do
+        $IPT -t nat -I OUTPUT 1 -m owner --uid-owner "$u" -j RETURN
+      done
+    fi
+  fi
 
   $IPT -t mangle -N KSU_TPROXY_MARK 2>/dev/null
   $IPT -t mangle -F KSU_TPROXY_MARK
@@ -607,7 +688,18 @@ apply_rules() {
   $IPT -t mangle -F KSU_TPROXY_UDP
   $IPT -t mangle -A KSU_TPROXY_UDP -p udp -j TPROXY --on-port "$TPROXY_PORT" --tproxy-mark "$MARK"
 
-  $IPT -t mangle -I OUTPUT 1 -p udp -m owner --uid-owner "$UID_RANGE" -j KSU_TPROXY_MARK
+  if [ "$APP_MODE" = "whitelist" ]; then
+    for u in $APP_UIDS; do
+      $IPT -t mangle -I OUTPUT 1 -p udp -m owner --uid-owner "$u" -j KSU_TPROXY_MARK
+    done
+  else
+    $IPT -t mangle -I OUTPUT 1 -p udp -m owner --uid-owner "$UID_RANGE" -j KSU_TPROXY_MARK
+    if [ "$APP_MODE" = "blacklist" ]; then
+      for u in $APP_UIDS; do
+        $IPT -t mangle -I OUTPUT 1 -p udp -m owner --uid-owner "$u" -j RETURN
+      done
+    fi
+  fi
   $IPT -t mangle -I PREROUTING 1 -p udp -m mark --mark "$MARK" -j KSU_TPROXY_UDP
 
   $IPT6 -t filter -N KSU_TPROXY_V6 2>/dev/null
@@ -617,43 +709,106 @@ apply_rules() {
     u=$(pkg_uid "$pkg")
     [ "$u" -gt 0 ] && $IPT6 -t filter -A KSU_TPROXY_V6 -m owner --uid-owner "$u" -j RETURN
   done
+  if [ "$APP_MODE" = "blacklist" ]; then
+    for u in $APP_UIDS; do
+      $IPT6 -t filter -A KSU_TPROXY_V6 -m owner --uid-owner "$u" -j RETURN
+    done
+  fi
   $IPT6 -t filter -A KSU_TPROXY_V6 -p udp --dport 53 -j RETURN
   $IPT6 -t filter -A KSU_TPROXY_V6 -p tcp --dport 53 -j RETURN
   $IPT6 -t filter -A KSU_TPROXY_V6 -j REJECT --reject-with icmp6-adm-prohibited
-  $IPT6 -t filter -I OUTPUT 1 -m owner --uid-owner "$UID_RANGE" -j KSU_TPROXY_V6
+  if [ "$APP_MODE" = "whitelist" ]; then
+    for u in $APP_UIDS; do
+      $IPT6 -t filter -I OUTPUT 1 -m owner --uid-owner "$u" -j KSU_TPROXY_V6
+    done
+  else
+    $IPT6 -t filter -I OUTPUT 1 -m owner --uid-owner "$UID_RANGE" -j KSU_TPROXY_V6
+  fi
 
   $IP rule add fwmark "$MARK" lookup "$TABLE" pref 100
   $IP route replace local 0.0.0.0/0 dev lo table "$TABLE"
+  printf '%s\n' "$APP_MODE" > "$RULES_MODE_FILE"
+  printf '%s\n' "$APP_UIDS" > "$RULES_UIDS_FILE"
 }
 
 rules_present() {
+  _amode=$(read_app_mode)
+  _auids=$(selected_app_uids)
+  [ -n "$_auids" ] || _amode=off
+  _saved_mode=$(cat "$RULES_MODE_FILE" 2>/dev/null)
+  _saved_uids=$(cat "$RULES_UIDS_FILE" 2>/dev/null)
+  [ "$_amode" = "${_saved_mode:-off}" ] || return 1
+  [ "$_auids" = "${_saved_uids:-}" ] || return 1
+
   _all=$($IPTSAVE 2>/dev/null)
-  case "$_all" in
-    *"-A OUTPUT -p tcp -m owner --uid-owner $UID_RANGE -j KSU_TPROXY_NAT"*) ;;
-    *) return 1 ;;
-  esac
-  case "$_all" in
-    *"-A OUTPUT -p udp -m udp --dport 53 -m owner --uid-owner $UID_RANGE -j KSU_TPROXY_DNS"*) ;;
-    *) return 1 ;;
-  esac
-  case "$_all" in
-    *"-A OUTPUT -p tcp -m tcp --dport 53 -m owner --uid-owner $UID_RANGE -j KSU_TPROXY_DNS"*) ;;
-    *) return 1 ;;
-  esac
-  case "$_all" in
-    *"-A OUTPUT -p udp -m owner --uid-owner $UID_RANGE -j KSU_TPROXY_MARK"*) ;;
-    *) return 1 ;;
-  esac
+  _all6=$($IP6TSAVE 2>/dev/null)
+  if [ "$_amode" = "whitelist" ]; then
+    for _u in $_auids; do
+      case "$_all" in
+        *"-A OUTPUT -p tcp -m owner --uid-owner $_u -j KSU_TPROXY_NAT"*) ;;
+        *) return 1 ;;
+      esac
+      case "$_all" in
+        *"-A OUTPUT -p udp -m udp --dport 53 -m owner --uid-owner $_u -j KSU_TPROXY_DNS"*) ;;
+        *) return 1 ;;
+      esac
+      case "$_all" in
+        *"-A OUTPUT -p tcp -m tcp --dport 53 -m owner --uid-owner $_u -j KSU_TPROXY_DNS"*) ;;
+        *) return 1 ;;
+      esac
+      case "$_all" in
+        *"-A OUTPUT -p udp -m owner --uid-owner $_u -j KSU_TPROXY_MARK"*) ;;
+        *) return 1 ;;
+      esac
+      case "$_all6" in
+        *"-A OUTPUT -m owner --uid-owner $_u -j KSU_TPROXY_V6"*) ;;
+        *) return 1 ;;
+      esac
+    done
+  else
+    case "$_all" in
+      *"-A OUTPUT -p tcp -m owner --uid-owner $UID_RANGE -j KSU_TPROXY_NAT"*) ;;
+      *) return 1 ;;
+    esac
+    case "$_all" in
+      *"-A OUTPUT -p udp -m udp --dport 53 -m owner --uid-owner $UID_RANGE -j KSU_TPROXY_DNS"*) ;;
+      *) return 1 ;;
+    esac
+    case "$_all" in
+      *"-A OUTPUT -p tcp -m tcp --dport 53 -m owner --uid-owner $UID_RANGE -j KSU_TPROXY_DNS"*) ;;
+      *) return 1 ;;
+    esac
+    case "$_all" in
+      *"-A OUTPUT -p udp -m owner --uid-owner $UID_RANGE -j KSU_TPROXY_MARK"*) ;;
+      *) return 1 ;;
+    esac
+    case "$_all6" in
+      *"-A OUTPUT -m owner --uid-owner $UID_RANGE -j KSU_TPROXY_V6"*) ;;
+      *) return 1 ;;
+    esac
+    if [ "$_amode" = "blacklist" ]; then
+      for _u in $_auids; do
+        case "$_all" in
+          *"-A OUTPUT -m owner --uid-owner $_u -j RETURN"*) ;;
+          *) return 1 ;;
+        esac
+        case "$_all" in
+          *"-A OUTPUT -p udp -m owner --uid-owner $_u -j RETURN"*) ;;
+          *) return 1 ;;
+        esac
+        case "$_all6" in
+          *"-A KSU_TPROXY_V6 -m owner --uid-owner $_u -j RETURN"*) ;;
+          *) return 1 ;;
+        esac
+      done
+    fi
+  fi
+
   case "$_all" in
     *"-A PREROUTING -p udp -m mark --mark $MARK -j KSU_TPROXY_UDP"*) ;;
     *) return 1 ;;
   esac
 
-  _all6=$($IP6TSAVE 2>/dev/null)
-  case "$_all6" in
-    *"-A OUTPUT -m owner --uid-owner $UID_RANGE -j KSU_TPROXY_V6"*) ;;
-    *) return 1 ;;
-  esac
   case "$_all6" in
     *"-A KSU_TPROXY_V6 -p udp -m udp --dport 53 -j RETURN"*) ;;
     *) return 1 ;;
@@ -681,14 +836,84 @@ ensure_rules() {
   if rules_present; then
     return 0
   fi
+  if ! rules_lock; then
+    log "rules lock busy"
+    return 1
+  fi
+  if rules_present; then
+    rules_unlock
+    return 0
+  fi
   cleanup_rules
   apply_rules
   if rules_present; then
     log "rules applied"
+    rules_unlock
     return 0
   fi
   log "rules apply failed"
+  rules_unlock
   return 1
+}
+
+set_app_filter() {
+  _mode=${1:-off}
+  case "$_mode" in
+    off|blacklist|whitelist) ;;
+    *) echo "ERR 模式必须是 off|blacklist|whitelist"; return 2 ;;
+  esac
+  mkdir -p "$RUNDIR"
+  if [ -f "$APP_TMP_FILE" ]; then
+    _valid="$RUNDIR/apps_selected.new.$$"
+    : > "$_valid"
+    while IFS='|' read -r _pkg _uid; do
+      case "$_pkg" in ''|*[!A-Za-z0-9._]*) continue ;; esac
+      case "$_uid" in ''|*[!0-9]*) continue ;; esac
+      [ "$_uid" -gt 0 ] || continue
+      printf '%s|%s\n' "$_pkg" "$_uid" >> "$_valid"
+    done < "$APP_TMP_FILE"
+    if [ -s "$_valid" ]; then
+      mv -f "$_valid" "$APP_LIST_FILE"
+    else
+      rm -f "$_valid" "$APP_LIST_FILE"
+    fi
+    rm -f "$APP_TMP_FILE"
+  fi
+  [ -s "$APP_LIST_FILE" ] || _mode=off
+  printf '%s\n' "$_mode" > "$APP_MODE_FILE"
+  log "app filter mode=$_mode"
+  if [ -f "$MODDIR/disable" ]; then
+    echo "OK 应用过滤已保存，模块启用后生效"
+    return 0
+  fi
+  if ! rules_lock; then
+    echo "ERR 规则正在被其他操作修改，请稍后重试"
+    return 1
+  fi
+  cleanup_rules
+  apply_rules
+  if rules_present; then
+    rules_unlock
+    echo "OK 应用过滤已应用"
+  else
+    rules_unlock
+    echo "ERR 应用过滤规则应用失败"
+    return 1
+  fi
+}
+
+get_app_filter() {
+  _mode=$(read_app_mode)
+  _items=""
+  if [ -f "$APP_LIST_FILE" ]; then
+    while IFS='|' read -r _pkg _uid; do
+      case "$_pkg" in ''|'#'*) continue ;; esac
+      case "$_uid" in ''|*[!0-9]*) continue ;; esac
+      [ -n "$_items" ] && _items="$_items,"
+      _items="$_items\"$_pkg|$_uid\""
+    done < "$APP_LIST_FILE"
+  fi
+  printf '{"mode":"%s","apps":[%s]}\n' "$_mode" "$_items"
 }
 
 service_loop() {
@@ -807,6 +1032,12 @@ case "${1:-service}" in
   set-mode)
     set_mode "${2:-}"
     ;;
+  get-app-filter)
+    get_app_filter
+    ;;
+  set-app-filter)
+    set_app_filter "${2:-off}"
+    ;;
   status)
     echo "core_pid=$(cat "$PIDFILE" 2>/dev/null || echo none)"
     if rules_present; then echo "rules=present"; else echo "rules=missing"; fi
@@ -815,7 +1046,7 @@ case "${1:-service}" in
     $SS -lntu 2>/dev/null | grep -E ":$REDIR_PORT|:$TPROXY_PORT|:$DNS_PORT" || true
     ;;
   *)
-    echo "usage: $0 service|enable|disable|restart|stop|status|get-status|update-subscription <url>|remove-subscription|set-subscription-interval <seconds|off>|set-mode <rule|global|direct>"
+    echo "usage: $0 service|enable|disable|restart|stop|status|get-status|update-subscription <url>|remove-subscription|set-subscription-interval <seconds|off>|set-mode <rule|global|direct>|get-app-filter|set-app-filter <off|blacklist|whitelist>"
     exit 2
     ;;
 esac
