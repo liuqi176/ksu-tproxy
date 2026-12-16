@@ -18,6 +18,7 @@
 |---|---|---|---|
 | [Android Jetpack Compose](https://developer.android.com/jetpack/compose) / [AndroidX](https://developer.android.com/jetpack/androidx) | Compose runtime、foundation、UI、Activity Compose | Apache-2.0 | https://developer.android.com/jetpack |
 | [Kotlin](https://kotlinlang.org/) / [Kotlin Gradle plugin](https://github.com/JetBrains/kotlin) | Android App 语言与编译插件（Kotlin 2.4.10） | Apache-2.0 | https://kotlinlang.org/ |
+| [kotlinx-coroutines](https://github.com/Kotlin/kotlinx.coroutines) | 控制 App 异步任务与状态刷新（`kotlinx-coroutines-android` 1.9.0） | Apache-2.0 | https://github.com/Kotlin/kotlinx.coroutines |
 | [Gradle](https://gradle.org/) | 构建系统与 wrapper（Gradle 9.3.1） | Apache-2.0 | https://gradle.org/ |
 | [Android Gradle Plugin](https://developer.android.com/build) | Android 构建插件（AGP 9.1.1） | Apache-2.0 | https://developer.android.com/build |
 | [material-kolor / material-color-utilities](https://github.com/material-kolor/material-color-utilities) | COUI 的主题与动态配色传递依赖（`com.materialkolor:material-color-utilities:5.0.0`） | Apache-2.0 | https://github.com/material-kolor/material-color-utilities |
