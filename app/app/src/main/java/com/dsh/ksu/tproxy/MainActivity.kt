@@ -14,8 +14,6 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
@@ -184,7 +182,6 @@ private fun AppFilterScreen(onBack: () -> Unit) {
                 loading = false
                 return@launch
             }
-            delay(450)
             if (forceApps) AppListCache.apps = null
             val installed = withContext(Dispatchers.IO) { loadInstalledAppEntries(context) }
             apps = installed
@@ -219,7 +216,10 @@ private fun AppFilterScreen(onBack: () -> Unit) {
         }
     }
 
-    LaunchedEffect(Unit) { loadData() }
+    LaunchedEffect(Unit) {
+        if (AppListCache.apps == null) delay(450)
+        loadData()
+    }
     BackHandler(onBack = onBack)
 
     val filtered = remember(apps, query) {
@@ -574,15 +574,11 @@ private fun ProxyScreen() {
         transitionSpec = {
             val iosCurve = CubicBezierEasing(0.32f, 0.72f, 0.0f, 1.0f)
             if (targetState) {
-                (slideInHorizontally(tween(420, easing = iosCurve)) { it } +
-                    fadeIn(tween(220))) togetherWith
-                    (slideOutHorizontally(tween(420, easing = iosCurve)) { -it / 3 } +
-                        fadeOut(tween(320), targetAlpha = 0.82f))
+                slideInHorizontally(tween(380, easing = iosCurve)) { it } togetherWith
+                    slideOutHorizontally(tween(380, easing = iosCurve)) { -it / 3 }
             } else {
-                (slideInHorizontally(tween(420, easing = iosCurve)) { -it / 3 } +
-                    fadeIn(tween(320))) togetherWith
-                    (slideOutHorizontally(tween(420, easing = iosCurve)) { it } +
-                        fadeOut(tween(220)))
+                slideInHorizontally(tween(380, easing = iosCurve)) { -it / 3 } togetherWith
+                    slideOutHorizontally(tween(380, easing = iosCurve)) { it }
             }.using(SizeTransform(clip = false))
         },
         label = "page_transition",

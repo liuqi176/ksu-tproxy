@@ -20,7 +20,7 @@ Releases：https://github.com/liuqi176/ksu-tproxy/releases
 ## 安装
 
 - 模块：下载 `ksu-tproxy-v1.1.14.zip` → KernelSU 管理器 → 模块 → 从本地安装 → 重启
-- 控制 App：安装 `ksu-tproxy-control.apk`（debug 签名）
+- 控制 App：安装 `ksu-tproxy-control.apk`（release 构建，debug 签名）
 - 重启后在 KernelSU 管理器模块页或 KSU WebUI 打开「透明代理」
 
 ## 常用命令
