@@ -65,6 +65,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
+import java.net.URLEncoder
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -73,6 +74,8 @@ import java.util.concurrent.TimeUnit
 
 internal const val CTRL = "/data/adb/modules/ksu-tproxy/scripts/tproxy.sh"
 private const val LOG_PATH = "/data/adb/ksu-tproxy/tproxy.log"
+private const val CTRL_API = "http://127.0.0.1:19097"
+private const val NODE_TEST_URL = "http://cp.cloudflare.com/generate_204"
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -644,6 +647,311 @@ private fun StatusReadOnlyRow(title: String, summary: String) {
     }
 }
 
+private val NODE_GROUP_PREFERRED = listOf("🚀节点选择", "节点选择", "Proxy", "代理", "🚀 节点选择")
+private val NODE_INFO_REGEX = Regex("^(剩余流量|套餐到期|过期|官网|重置|流量)")
+private val NODE_GROUP_TYPES = setOf("Selector", "URLTest", "Fallback", "LoadBalance", "Relay")
+private val NODE_SKIP_TYPES = setOf("Direct", "Reject", "RejectDrop", "Pass", "Compatible")
+
+private data class NodeEntry(
+    val name: String,
+    val type: String,
+    val isGroup: Boolean,
+    val initialDelay: Int?,
+)
+
+private data class NodeState(
+    val group: String,
+    val now: String,
+    val finalName: String,
+    val entries: List<NodeEntry>,
+)
+
+private fun encodeNodePart(value: String): String =
+    URLEncoder.encode(value, "UTF-8").replace("+", "%20")
+
+private fun nodeDelayText(delay: Int?): String = when {
+    delay == null -> "—"
+    delay <= 0 -> "超时"
+    else -> "$delay ms"
+}
+
+private fun latestNodeDelay(proxy: JSONObject): Int? {
+    val history = proxy.optJSONArray("history") ?: return null
+    if (history.length() == 0) return null
+    val last = history.optJSONObject(history.length() - 1) ?: return null
+    return last.optInt("delay", 0).coerceAtLeast(0)
+}
+
+private fun pickNodeGroup(proxies: JSONObject): String? {
+    for (name in NODE_GROUP_PREFERRED) {
+        val proxy = proxies.optJSONObject(name) ?: continue
+        if (proxy.optString("type") == "Selector") return name
+    }
+    val keys = proxies.keys()
+    while (keys.hasNext()) {
+        val name = keys.next()
+        if (name == "GLOBAL") continue
+        val proxy = proxies.optJSONObject(name) ?: continue
+        val all = proxy.optJSONArray("all")
+        if (proxy.optString("type") == "Selector" && (all?.length() ?: 0) > 1) return name
+    }
+    return null
+}
+
+private fun resolveNode(proxies: JSONObject, start: String): String {
+    var cur = start
+    val seen = HashSet<String>()
+    while (cur.isNotEmpty() && seen.add(cur)) {
+        val proxy = proxies.optJSONObject(cur) ?: break
+        if (proxy.optString("type") !in NODE_GROUP_TYPES) break
+        val next = proxy.optString("now", "")
+        if (next.isEmpty() || next == cur) break
+        cur = next
+    }
+    return cur
+}
+
+private fun loadNodeState(): NodeState? {
+    val (code, out) = RootShell.exec("/system/bin/curl -sS --max-time 8 $CTRL_API/proxies", 12)
+    if (code != 0) return null
+    val root = runCatching { JSONObject(out) }.getOrNull() ?: return null
+    val proxies = root.optJSONObject("proxies") ?: return null
+    val group = pickNodeGroup(proxies) ?: return null
+    val groupProxy = proxies.optJSONObject(group) ?: return null
+    val now = groupProxy.optString("now", "")
+    val entries = ArrayList<NodeEntry>()
+    val all = groupProxy.optJSONArray("all")
+    if (all != null) {
+        for (i in 0 until all.length()) {
+            val name = all.optString(i)
+            if (name.isEmpty() || NODE_INFO_REGEX.containsMatchIn(name)) continue
+            val proxy = proxies.optJSONObject(name) ?: continue
+            val type = proxy.optString("type", "")
+            if (type in NODE_SKIP_TYPES) continue
+            entries.add(NodeEntry(name, type, type in NODE_GROUP_TYPES, latestNodeDelay(proxy)))
+        }
+    }
+    return NodeState(group, now, resolveNode(proxies, now), entries)
+}
+
+private fun fetchGroupDelay(group: String): Map<String, Int>? {
+    val url = "$CTRL_API/group/${encodeNodePart(group)}/delay?timeout=5000&url=${encodeNodePart(NODE_TEST_URL)}"
+    val (code, out) = RootShell.exec("/system/bin/curl -sS --max-time 25 ${shellQuote(url)}", 30)
+    if (code != 0) return null
+    val obj = runCatching { JSONObject(out) }.getOrNull() ?: return null
+    val result = LinkedHashMap<String, Int>()
+    val keys = obj.keys()
+    while (keys.hasNext()) {
+        val key = keys.next()
+        result[key] = obj.optInt(key, 0)
+    }
+    return result
+}
+
+private fun setNodeSelected(group: String, name: String): Boolean {
+    val url = "$CTRL_API/proxies/${encodeNodePart(group)}"
+    val body = JSONObject().put("name", name).toString()
+    val cmd = "/system/bin/curl -sS --max-time 8 -o /dev/null -w '%{http_code}' -X PUT -H 'Content-Type: application/json' -d " +
+        shellQuote(body) + " " + shellQuote(url)
+    val (code, out) = RootShell.exec(cmd, 12)
+    return code == 0 && out.trim() == "204"
+}
+
+@Composable
+private fun NodeScreen(onBack: () -> Unit) {
+    val scope = rememberCoroutineScope()
+    var state by remember { mutableStateOf<NodeState?>(null) }
+    var delays by remember { mutableStateOf<Map<String, Int>>(emptyMap()) }
+    var loading by remember { mutableStateOf(true) }
+    var busy by remember { mutableStateOf(false) }
+    var message by remember { mutableStateOf("") }
+
+    fun refresh() {
+        if (busy) return
+        loading = true
+        message = ""
+        scope.launch {
+            val next = withContext(Dispatchers.IO) { loadNodeState() }
+            if (next != null) {
+                state = next
+                delays = emptyMap()
+            } else {
+                message = "读取节点失败，请确认代理核心已运行"
+            }
+            loading = false
+        }
+    }
+
+    fun selectNode(name: String) {
+        val current = state ?: return
+        if (busy || current.now == name) return
+        busy = true
+        message = "切换中…"
+        scope.launch {
+            val ok = withContext(Dispatchers.IO) { setNodeSelected(current.group, name) }
+            if (ok) {
+                val fresh = withContext(Dispatchers.IO) { loadNodeState() }
+                state = fresh ?: current.copy(now = name, finalName = name)
+                message = "已选择：$name"
+            } else {
+                message = "切换失败，请检查代理核心"
+            }
+            busy = false
+        }
+    }
+
+    fun testAll() {
+        val current = state ?: return
+        if (busy) return
+        busy = true
+        message = "测速中…"
+        scope.launch {
+            val map = withContext(Dispatchers.IO) { fetchGroupDelay(current.group) }
+            if (map != null) {
+                delays = map
+                val good = map.values.count { it > 0 }
+                message = "测速完成：$good / ${current.entries.size} 个节点可用"
+            } else {
+                message = "测速失败，请检查代理核心"
+            }
+            busy = false
+        }
+    }
+
+    LaunchedEffect(Unit) { refresh() }
+    BackHandler(onBack = onBack)
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = "订阅节点",
+                subtitle = "延迟测速 · 勾选切换",
+            )
+        },
+    ) { padding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(padding)
+                .padding(horizontal = 16.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Button(onClick = onBack, modifier = Modifier.weight(1f)) { Text("返回") }
+                Button(
+                    onClick = { refresh() },
+                    enabled = !busy && !loading,
+                    modifier = Modifier.weight(1f),
+                ) { Text("刷新") }
+            }
+
+            Card {
+                Column(
+                    modifier = Modifier.padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    val current = state
+                    val summary = if (current == null) {
+                        "节点信息读取中…"
+                    } else {
+                        buildString {
+                            append("当前分组：").append(current.group)
+                            append("\n选中：").append(current.now)
+                            if (current.finalName.isNotEmpty() && current.finalName != current.now) {
+                                append(" → ").append(current.finalName)
+                            }
+                            val finalEntry = current.entries.firstOrNull { it.name == current.finalName }
+                            val finalDelay = delays[current.finalName] ?: finalEntry?.initialDelay
+                            if (finalDelay != null) append(" · ").append(nodeDelayText(finalDelay))
+                        }
+                    }
+                    Text(
+                        text = summary,
+                        style = COUITheme.textStyles.bodyS,
+                        color = COUITheme.colorScheme.labelSecondary,
+                    )
+                    Button(
+                        onClick = { testAll() },
+                        enabled = !busy && !loading && state != null,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) { Text(if (busy) "处理中…" else "测速全部节点") }
+                    if (message.isNotBlank()) {
+                        Text(
+                            text = message,
+                            style = COUITheme.textStyles.caption,
+                            color = COUITheme.colorScheme.labelSecondary,
+                        )
+                    }
+                }
+            }
+
+            val currentState = state
+            if (loading) {
+                Text(
+                    text = "读取节点列表中…",
+                    style = COUITheme.textStyles.bodyS,
+                    color = COUITheme.colorScheme.labelSecondary,
+                )
+            } else if (currentState == null || currentState.entries.isEmpty()) {
+                Text(
+                    text = "没有可选节点",
+                    style = COUITheme.textStyles.bodyS,
+                    color = COUITheme.colorScheme.labelSecondary,
+                )
+            } else {
+                LazyColumn(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    items(currentState.entries, key = { it.name }) { entry ->
+                        val checked = currentState.now == entry.name
+                        val delay = delays[entry.name] ?: entry.initialDelay
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable(enabled = !busy && !checked) { selectNode(entry.name) }
+                                .padding(vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Checkbox(
+                                state = ToggleableState(checked),
+                                onClick = { if (!checked) selectNode(entry.name) },
+                            )
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .padding(start = 10.dp),
+                            ) {
+                                Text(
+                                    text = entry.name,
+                                    style = COUITheme.textStyles.bodyS,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    text = if (entry.isGroup) "自动选择组 · ${entry.type}" else entry.type,
+                                    style = COUITheme.textStyles.caption,
+                                    color = COUITheme.colorScheme.labelSecondary,
+                                )
+                            }
+                            Text(
+                                text = nodeDelayText(delay),
+                                style = COUITheme.textStyles.bodyS,
+                                color = COUITheme.colorScheme.labelSecondary,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 @Composable
 private fun ProxyScreen() {
     val scope = rememberCoroutineScope()
@@ -654,7 +962,7 @@ private fun ProxyScreen() {
     var message by remember { mutableStateOf("") }
     var logMessage by remember { mutableStateOf("") }
     var logText by remember { mutableStateOf("") }
-    var showApps by rememberSaveable { mutableStateOf(false) }
+    var page by rememberSaveable { mutableStateOf(0) }
 
     fun loadAll(showLog: Boolean = true) {
         scope.launch {
@@ -717,15 +1025,15 @@ private fun ProxyScreen() {
     LaunchedEffect(Unit) {
         while (true) {
             delay(10_000)
-            if (!busy && !showApps) loadAll(false)
+            if (!busy && page == 0) loadAll(false)
         }
     }
 
     AnimatedContent(
-        targetState = showApps,
+        targetState = page,
         transitionSpec = {
             val iosCurve = CubicBezierEasing(0.32f, 0.72f, 0.0f, 1.0f)
-            if (targetState) {
+            if (targetState > initialState) {
                 slideInHorizontally(tween(380, easing = iosCurve)) { it } togetherWith
                     slideOutHorizontally(tween(380, easing = iosCurve)) { -it / 3 }
             } else {
@@ -734,14 +1042,17 @@ private fun ProxyScreen() {
             }.using(SizeTransform(clip = false))
         },
         label = "page_transition",
-    ) { appsPage ->
-        if (appsPage) {
-            AppFilterScreen(onBack = {
-                showApps = false
+    ) { currentPage ->
+        when (currentPage) {
+            1 -> AppFilterScreen(onBack = {
+                page = 0
                 loadAll(false)
             })
-        } else {
-            Scaffold(
+            2 -> NodeScreen(onBack = {
+                page = 0
+                loadAll(false)
+            })
+            else -> Scaffold(
         topBar = {
             TopAppBar(
                 title = "透明代理",
@@ -852,7 +1163,20 @@ private fun ProxyScreen() {
                         ArrowPreference(
                             title = "应用代理控制",
                             summary = "跟随订阅 / 黑名单 / 白名单",
-                            onClick = { showApps = true },
+                            onClick = { page = 1 },
+                        )
+                    }
+                }
+            }
+
+            PreferenceCategory(title = "代理节点")
+            Card {
+                CardListGroup {
+                    item {
+                        ArrowPreference(
+                            title = "订阅节点",
+                            summary = "查看延迟 / 勾选切换节点",
+                            onClick = { page = 2 },
                         )
                     }
                 }

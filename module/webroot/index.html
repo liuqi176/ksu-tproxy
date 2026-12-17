@@ -76,6 +76,10 @@ pre{background:var(--code);border:1px solid var(--line);border-radius:14px;paddi
 .app-pkg{font-size:11.5px;color:var(--sub);word-break:break-all}
 .app-uid{font-size:11.5px;color:var(--sub);flex:0 0 auto}
 .app-empty{padding:20px 12px;text-align:center;color:var(--sub);font-size:13px}
+.lat{font-size:12px;flex:0 0 auto;color:var(--sub);font-variant-numeric:tabular-nums}
+.lat.good{color:var(--good)}
+.lat.warn{color:var(--warn)}
+.lat.bad{color:var(--bad)}
 .hint-box{background:var(--bg);border:1px solid var(--line);border-radius:14px;padding:11px 13px;font-size:12.5px;color:var(--sub);margin-top:8px}
 [hidden]{display:none!important}
 </style>
@@ -93,6 +97,7 @@ pre{background:var(--code);border:1px solid var(--line);border-radius:14px;paddi
   <nav class="tabs">
     <button id="tabHome" class="tab active" data-page="home">状态</button>
     <button id="tabApps" class="tab" data-page="apps">应用代理</button>
+    <button id="tabNodes" class="tab" data-page="nodes">节点</button>
   </nav>
 
   <div id="pageHome">
@@ -220,6 +225,15 @@ pre{background:var(--code);border:1px solid var(--line);border-radius:14px;paddi
       </div>
     </section>
   </div>
+
+  <div id="pageNodes" hidden>
+    <section class="card">
+      <div class="card-title">订阅节点 <span class="card-actions"><button id="btnNodeReload" class="link">刷新</button><button id="btnNodeTest" class="link">测速</button></span></div>
+      <div class="app-meta" id="nodeInfo">读取节点信息中…</div>
+      <div class="app-list" id="nodeList"></div>
+      <div class="msg" id="nodeMsg"></div>
+    </section>
+  </div>
 </div>
 <script>
 (function () {
@@ -247,6 +261,16 @@ pre{background:var(--code);border:1px solid var(--line);border-radius:14px;paddi
   var LOG_BREAK = '__KSU_LOG_BREAK__';
   var lastLogSize = 0;
   var logMsgEl = document.getElementById('logMsg');
+  var NODE_API = 'http://127.0.0.1:19097';
+  var NODE_TEST_URL = 'http://cp.cloudflare.com/generate_204';
+  var nodeGroup = '';
+  var nodeNow = '';
+  var nodeFinal = '';
+  var nodeRows = [];
+  var nodeLoaded = false;
+  var nodeLoading = false;
+  var nodeBusy = false;
+  var nodeMsgEl = document.getElementById('nodeMsg');
 
   function hasKsu() {
     return typeof window.ksu !== 'undefined' && window.ksu && typeof window.ksu.exec === 'function';
@@ -503,6 +527,232 @@ pre{background:var(--code);border:1px solid var(--line);border-radius:14px;paddi
     buildAppRows();
   }
 
+  function nodeGroupName(proxies) {
+    var preferred = ['🚀节点选择', '节点选择', 'Proxy', '代理', '🚀 节点选择'];
+    for (var i = 0; i < preferred.length; i++) {
+      var p = proxies[preferred[i]];
+      if (p && p.type === 'Selector') return preferred[i];
+    }
+    for (var name in proxies) {
+      if (!Object.prototype.hasOwnProperty.call(proxies, name) || name === 'GLOBAL') continue;
+      var p2 = proxies[name];
+      if (p2 && p2.type === 'Selector' && p2.all && p2.all.length > 1) return name;
+    }
+    return '';
+  }
+
+  function latestNodeDelay(proxy) {
+    if (!proxy || !proxy.history || !proxy.history.length) return null;
+    var h = proxy.history[proxy.history.length - 1];
+    return h && typeof h.delay === 'number' ? h.delay : null;
+  }
+
+  function isInfoNodeName(name) {
+    return /^(剩余流量|套餐到期|过期|官网|重置|流量)/.test(name);
+  }
+
+  function resolveFinalNode(proxies, start) {
+    var cur = start, seen = {};
+    while (cur && proxies[cur] && !seen[cur]) {
+      seen[cur] = true;
+      var t = proxies[cur].type;
+      if (t !== 'Selector' && t !== 'URLTest' && t !== 'Fallback') break;
+      var next = proxies[cur].now;
+      if (!next || next === cur) break;
+      cur = next;
+    }
+    return cur || start;
+  }
+
+  function nodeLatencyText(delay) {
+    if (delay === null || delay === undefined) return '—';
+    return delay > 0 ? delay + ' ms' : '超时';
+  }
+
+  function nodeLatencyClass(delay) {
+    if (delay === null || delay === undefined) return '';
+    if (delay <= 0) return ' bad';
+    if (delay <= 150) return ' good';
+    if (delay <= 350) return ' warn';
+    return ' bad';
+  }
+
+  function updateNodeInfo() {
+    var info = document.getElementById('nodeInfo');
+    if (!info) return;
+    if (!nodeGroup) { info.textContent = '未找到节点选择组'; return; }
+    var text = '当前分组：' + nodeGroup + ' · 选中：' + (nodeNow || '—');
+    if (nodeFinal && nodeFinal !== nodeNow) text += ' → ' + nodeFinal;
+    var finalRow = null;
+    for (var i = 0; i < nodeRows.length; i++) {
+      if (nodeRows[i].name === (nodeFinal || nodeNow)) { finalRow = nodeRows[i]; break; }
+    }
+    if (finalRow) text += ' · ' + nodeLatencyText(finalRow.delay);
+    info.textContent = text;
+  }
+
+  function setNodeButtons() {
+    var reload = document.getElementById('btnNodeReload');
+    var test = document.getElementById('btnNodeTest');
+    if (reload) reload.disabled = nodeLoading || nodeBusy;
+    if (test) test.disabled = nodeLoading || nodeBusy || !nodeRows.length;
+  }
+
+  function applyNodeDelays(map) {
+    var good = 0;
+    for (var i = 0; i < nodeRows.length; i++) {
+      var item = nodeRows[i];
+      item.delay = Object.prototype.hasOwnProperty.call(map, item.name) ? (Number(map[item.name]) || 0) : 0;
+      if (item.delay > 0) good++;
+      item.lat.className = 'lat' + nodeLatencyClass(item.delay);
+      item.lat.textContent = nodeLatencyText(item.delay);
+    }
+    updateNodeInfo();
+    return good;
+  }
+
+  async function loadNodes(force) {
+    if (nodeLoading) return;
+    if (nodeLoaded && !force) { updateNodeInfo(); return; }
+    nodeLoading = true;
+    setNodeButtons();
+    var info = document.getElementById('nodeInfo');
+    if (info) info.textContent = '读取节点中…';
+    try {
+      var r = await ksuExec('/system/bin/curl -sS --max-time 8 ' + shQuote(NODE_API + '/proxies'));
+      if (r.errno !== 0) throw new Error((r.stderr || r.stdout || '无法连接代理控制器').trim());
+      var data = JSON.parse(r.stdout || '{}');
+      var proxies = data.proxies || {};
+      nodeGroup = nodeGroupName(proxies);
+      if (!nodeGroup) throw new Error('未找到节点选择组（例如 🚀节点选择）');
+      var gp = proxies[nodeGroup] || {};
+      nodeNow = gp.now || '';
+      nodeFinal = resolveFinalNode(proxies, nodeNow);
+      var all = gp.all || [];
+      var list = [];
+      var seen = {};
+      for (var i = 0; i < all.length; i++) {
+        var name = all[i];
+        if (!name || seen[name] || isInfoNodeName(name)) continue;
+        var p = proxies[name];
+        if (!p) continue;
+        var type = p.type || '';
+        if (type === 'Direct' || type === 'Reject' || type === 'RejectDrop' || type === 'Pass' || type === 'Compatible') continue;
+        seen[name] = true;
+        list.push({
+          name: name,
+          type: type,
+          isGroup: type === 'Selector' || type === 'URLTest' || type === 'Fallback' || type === 'LoadBalance' || type === 'Relay',
+          delay: latestNodeDelay(p)
+        });
+      }
+      var box = document.getElementById('nodeList');
+      var frag = document.createDocumentFragment();
+      nodeRows = [];
+      list.forEach(function (n) {
+        var row = document.createElement('label');
+        row.className = 'app-row node-row';
+        var cb = document.createElement('input');
+        cb.type = 'checkbox';
+        cb.checked = n.name === nodeNow;
+        cb.setAttribute('data-node', n.name);
+        var wrap = document.createElement('div');
+        wrap.className = 'app-info';
+        var label = document.createElement('div');
+        label.className = 'app-label';
+        label.textContent = n.name;
+        var typeEl = document.createElement('div');
+        typeEl.className = 'app-pkg';
+        typeEl.textContent = n.isGroup ? '自动选择组 · ' + n.type : n.type;
+        wrap.appendChild(label);
+        wrap.appendChild(typeEl);
+        var lat = document.createElement('div');
+        lat.className = 'lat' + nodeLatencyClass(n.delay);
+        lat.textContent = nodeLatencyText(n.delay);
+        row.appendChild(cb);
+        row.appendChild(wrap);
+        row.appendChild(lat);
+        frag.appendChild(row);
+        nodeRows.push({ name: n.name, type: n.type, isGroup: n.isGroup, delay: n.delay, row: row, cb: cb, lat: lat });
+      });
+      box.innerHTML = '';
+      if (!nodeRows.length) {
+        var empty = document.createElement('div');
+        empty.className = 'app-empty';
+        empty.textContent = '没有可选节点';
+        box.appendChild(empty);
+      } else {
+        box.appendChild(frag);
+      }
+      nodeLoaded = true;
+      setMsg('', '', nodeMsgEl);
+      updateNodeInfo();
+    } catch (e) {
+      setMsg('读取节点失败：' + (e && e.message ? e.message : e), 'err', nodeMsgEl);
+      if (info) info.textContent = '读取节点失败';
+    } finally {
+      nodeLoading = false;
+      setNodeButtons();
+    }
+  }
+
+  async function testNodeDelays() {
+    if (nodeBusy || nodeLoading || !nodeGroup) return;
+    nodeBusy = true;
+    setNodeButtons();
+    setMsg('测速中…', '', nodeMsgEl);
+    try {
+      var url = NODE_API + '/group/' + encodeURIComponent(nodeGroup) + '/delay?timeout=5000&url=' + encodeURIComponent(NODE_TEST_URL);
+      var r = await ksuExec('/system/bin/curl -sS --max-time 25 ' + shQuote(url));
+      if (r.errno !== 0) throw new Error((r.stderr || r.stdout || '测速失败').trim());
+      var map = JSON.parse(r.stdout || '{}');
+      var good = applyNodeDelays(map);
+      setMsg('测速完成：' + good + ' / ' + nodeRows.length + ' 个节点可用', 'ok', nodeMsgEl);
+    } catch (e) {
+      setMsg('测速失败：' + (e && e.message ? e.message : e), 'err', nodeMsgEl);
+    } finally {
+      nodeBusy = false;
+      setNodeButtons();
+    }
+  }
+
+  async function changeNode(cb) {
+    var name = cb.getAttribute('data-node');
+    if (!name || !cb.checked) {
+      cb.checked = name === nodeNow;
+      return;
+    }
+    if (nodeBusy || name === nodeNow) {
+      cb.checked = name === nodeNow;
+      return;
+    }
+    nodeBusy = true;
+    setNodeButtons();
+    try {
+      var url = NODE_API + '/proxies/' + encodeURIComponent(nodeGroup);
+      var cmd = '/system/bin/curl -sS --max-time 8 -o /dev/null -w "%{http_code}" -X PUT -H "Content-Type: application/json" -d ' +
+        shQuote(JSON.stringify({ name: name })) + ' ' + shQuote(url);
+      var r = await ksuExec(cmd);
+      var http = (r.stdout || '').trim();
+      if (r.errno !== 0 || http !== '204') throw new Error('HTTP ' + (http || r.errno));
+      nodeNow = name;
+      nodeFinal = name;
+      for (var i = 0; i < nodeRows.length; i++) nodeRows[i].cb.checked = nodeRows[i].name === nodeNow;
+      await loadNodes(true);
+      setMsg('已选择：' + name, 'ok', nodeMsgEl);
+    } catch (e) {
+      for (var j = 0; j < nodeRows.length; j++) nodeRows[j].cb.checked = nodeRows[j].name === nodeNow;
+      setMsg('切换失败：' + (e && e.message ? e.message : e), 'err', nodeMsgEl);
+    } finally {
+      nodeBusy = false;
+      setNodeButtons();
+    }
+  }
+
+  function ensureNodesPageLoaded() {
+    if (!nodeLoaded) loadNodes(false);
+  }
+
   function showAppListArea() {
     document.getElementById('appPermissionGate').hidden = true;
     document.getElementById('appListArea').hidden = false;
@@ -536,11 +786,16 @@ pre{background:var(--code);border:1px solid var(--line);border-radius:14px;paddi
 
   function switchPage(page) {
     var home = page === 'home';
+    var apps = page === 'apps';
+    var nodes = page === 'nodes';
     document.getElementById('pageHome').hidden = !home;
-    document.getElementById('pageApps').hidden = home;
+    document.getElementById('pageApps').hidden = !apps;
+    document.getElementById('pageNodes').hidden = !nodes;
     document.getElementById('tabHome').classList.toggle('active', home);
-    document.getElementById('tabApps').classList.toggle('active', !home);
-    if (!home) ensureAppsPageLoaded();
+    document.getElementById('tabApps').classList.toggle('active', apps);
+    document.getElementById('tabNodes').classList.toggle('active', nodes);
+    if (apps) ensureAppsPageLoaded();
+    else if (nodes) ensureNodesPageLoaded();
   }
 
   async function saveAppFilter() {
@@ -767,6 +1022,15 @@ pre{background:var(--code);border:1px solid var(--line);border-radius:14px;paddi
 
   document.getElementById('tabHome').addEventListener('click', function () { switchPage('home'); });
   document.getElementById('tabApps').addEventListener('click', function () { switchPage('apps'); });
+  document.getElementById('tabNodes').addEventListener('click', function () { switchPage('nodes'); });
+
+  document.getElementById('btnNodeReload').addEventListener('click', function () { loadNodes(true); });
+  document.getElementById('btnNodeTest').addEventListener('click', function () { testNodeDelays(); });
+  document.getElementById('nodeList').addEventListener('change', function (ev) {
+    var cb = ev.target;
+    if (!cb || cb.type !== 'checkbox') return;
+    changeNode(cb);
+  });
 
   document.getElementById('btnGrantApps').addEventListener('click', function () {
     grantAppListPermission().catch(function (e) {
