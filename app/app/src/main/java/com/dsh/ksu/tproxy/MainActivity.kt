@@ -75,7 +75,7 @@ import java.util.concurrent.TimeUnit
 internal const val CTRL = "/data/adb/modules/ksu-tproxy/scripts/tproxy.sh"
 private const val LOG_PATH = "/data/adb/ksu-tproxy/tproxy.log"
 private const val CTRL_API = "http://127.0.0.1:19097"
-private const val NODE_TEST_URL = "http://cp.cloudflare.com/generate_204"
+private const val NODE_TEST_URL = "https://cp.cloudflare.com/generate_204"
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {

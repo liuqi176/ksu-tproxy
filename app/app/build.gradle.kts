@@ -12,8 +12,8 @@ android {
         applicationId = "com.dsh.ksu.tproxy"
         minSdk = 26
         targetSdk = 36
-        versionCode = 18
-        versionName = "1.1.20"
+        versionCode = 19
+        versionName = "1.1.21"
     }
 
     buildTypes {

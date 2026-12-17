@@ -132,6 +132,7 @@ in_tun {
 }
 
 {
+  gsub(/http:\/\/cp\.cloudflare\.com\/generate_204/, "https://cp.cloudflare.com/generate_204")
   print
 }
 
