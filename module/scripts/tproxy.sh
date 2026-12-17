@@ -34,6 +34,8 @@ RULES_MODE_FILE="$RUNDIR/rules_mode"
 RULES_UIDS_FILE="$RUNDIR/rules_uids"
 RULES_UID_RANGES_FILE="$RUNDIR/rules_uid_ranges"
 RULES_STATE_FILE="$RUNDIR/rules.state"
+NODE_SELECTED_FILE="$RUNDIR/node_selected"
+NODE_GROUP_ENC_FILE="$RUNDIR/node_group_encoded"
 DEFAULT_SUB_INTERVAL=21600
 SUB_RETRY_DELAY=900
 GEODIR=/data/user/0/com.follow.clash/files
@@ -1046,6 +1048,30 @@ get_app_filter() {
   printf '{"mode":"%s","apps":[%s]}\n' "$_mode" "$_items"
 }
 
+set_node_selection() {
+  _group_enc=$(printf '%s' "${1:-}" | tr -d ' \t\r\n')
+  _node="${2:-}"
+  [ -n "$_group_enc" ] || { echo "ERR 缺少分组参数"; return 2; }
+  [ -n "$_node" ] || { echo "ERR 缺少节点参数"; return 2; }
+  mkdir -p "$RUNDIR"
+  printf '%s\n' "$_group_enc" > "$NODE_GROUP_ENC_FILE"
+  printf '%s\n' "$_node" > "$NODE_SELECTED_FILE"
+  echo "OK 已保存节点选择"
+}
+
+apply_saved_node() {
+  [ -f "$NODE_SELECTED_FILE" ] || return 1
+  [ -f "$NODE_GROUP_ENC_FILE" ] || return 1
+  IFS= read -r _node < "$NODE_SELECTED_FILE" 2>/dev/null || return 1
+  IFS= read -r _group_enc < "$NODE_GROUP_ENC_FILE" 2>/dev/null || return 1
+  [ -n "$_node" ] && [ -n "$_group_enc" ] || return 1
+  _json=$(printf '%s' "$_node" | sed 's/\\/\\\\/g; s/"/\\"/g')
+  /system/bin/curl -fsS --max-time 6 -o /dev/null \
+    -X PUT -H 'Content-Type: application/json' \
+    -d "{\"name\":\"$_json\"}" \
+    "http://127.0.0.1:19097/proxies/$_group_enc" 2>/dev/null
+}
+
 service_loop() {
   mkdir -p "$RUNDIR"
   # single instance guard
@@ -1059,6 +1085,7 @@ service_loop() {
 
   src_sig=""
   IFS= read -r src_sig < "$SIG_FILE" 2>/dev/null || src_sig=""
+  node_applied_key=""
   rules_active=0
   if rules_present; then
     rules_active=1
@@ -1114,6 +1141,15 @@ service_loop() {
     fi
     auto_subscription_tick
     auto_log_cleanup_tick
+    node_key=""
+    if [ -f "$PIDFILE" ]; then
+      node_key="$(cat "$PIDFILE" 2>/dev/null):$src_sig"
+    fi
+    if [ -n "$node_key" ] && [ "$node_key" != "$node_applied_key" ] && [ -f "$NODE_SELECTED_FILE" ] && [ -f "$NODE_GROUP_ENC_FILE" ]; then
+      if apply_saved_node; then
+        node_applied_key="$node_key"
+      fi
+    fi
     sleep 15
   done
 }
@@ -1170,6 +1206,9 @@ case "${1:-service}" in
   set-log-cleanup-interval)
     set_log_cleanup_interval "${2:-}"
     ;;
+  set-node-selection)
+    set_node_selection "${2:-}" "${3:-}"
+    ;;
   get-app-filter)
     get_app_filter
     ;;
@@ -1184,7 +1223,7 @@ case "${1:-service}" in
     $SS -lntu 2>/dev/null | grep -E ":$REDIR_PORT|:$TPROXY_PORT|:$DNS_PORT" || true
     ;;
   *)
-    echo "usage: $0 service|enable|disable|restart|stop|status|get-status|update-subscription <url>|remove-subscription|set-subscription-interval <seconds|off>|set-mode <rule|global|direct>|clear-log|set-log-cleanup-interval <seconds|off>|get-app-filter|set-app-filter <off|blacklist|whitelist>"
+    echo "usage: $0 service|enable|disable|restart|stop|status|get-status|update-subscription <url>|remove-subscription|set-subscription-interval <seconds|off>|set-mode <rule|global|direct>|clear-log|set-log-cleanup-interval <seconds|off>|set-node-selection <group_encoded> <node>|get-app-filter|set-app-filter <off|blacklist|whitelist>"
     exit 2
     ;;
 esac

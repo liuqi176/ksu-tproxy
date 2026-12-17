@@ -757,6 +757,13 @@ private fun setNodeSelected(group: String, name: String): Boolean {
     return code == 0 && out.trim() == "204"
 }
 
+private fun saveNodeSelection(group: String, name: String): Boolean {
+    val cmd = "/system/bin/sh $CTRL set-node-selection " +
+        shellQuote(encodeNodePart(group)) + " " + shellQuote(name)
+    val (code, _) = RootShell.exec(cmd, 10)
+    return code == 0
+}
+
 @Composable
 private fun NodeScreen(onBack: () -> Unit) {
     val scope = rememberCoroutineScope()
@@ -790,9 +797,10 @@ private fun NodeScreen(onBack: () -> Unit) {
         scope.launch {
             val ok = withContext(Dispatchers.IO) { setNodeSelected(current.group, name) }
             if (ok) {
+                val saved = withContext(Dispatchers.IO) { saveNodeSelection(current.group, name) }
                 val fresh = withContext(Dispatchers.IO) { loadNodeState() }
                 state = fresh ?: current.copy(now = name, finalName = name)
-                message = "已选择：$name"
+                message = if (saved) "已选择：$name" else "已切换，但保存节点选择失败"
             } else {
                 message = "切换失败，请检查代理核心"
             }

@@ -735,6 +735,9 @@ pre{background:var(--code);border:1px solid var(--line);border-radius:14px;paddi
       var r = await ksuExec(cmd);
       var http = (r.stdout || '').trim();
       if (r.errno !== 0 || http !== '204') throw new Error('HTTP ' + (http || r.errno));
+      var sr = await ksuExec('/system/bin/sh ' + CTRL + ' set-node-selection ' +
+        shQuote(encodeURIComponent(nodeGroup)) + ' ' + shQuote(name));
+      if (sr.errno !== 0) throw new Error((sr.stderr || sr.stdout || '保存节点选择失败').trim());
       nodeNow = name;
       nodeFinal = name;
       for (var i = 0; i < nodeRows.length; i++) nodeRows[i].cb.checked = nodeRows[i].name === nodeNow;
