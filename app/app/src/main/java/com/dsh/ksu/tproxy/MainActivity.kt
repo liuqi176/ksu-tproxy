@@ -735,8 +735,8 @@ private fun loadNodeState(): NodeState? {
 }
 
 private fun fetchGroupDelay(group: String): Map<String, Int>? {
-    val url = "$CTRL_API/group/${encodeNodePart(group)}/delay?timeout=5000&url=${encodeNodePart(NODE_TEST_URL)}"
-    val (code, out) = RootShell.exec("/system/bin/curl -sS --max-time 25 ${shellQuote(url)}", 30)
+    val url = "$CTRL_API/group/${encodeNodePart(group)}/delay?timeout=3000&url=${encodeNodePart(NODE_TEST_URL)}"
+    val (code, out) = RootShell.exec("/system/bin/curl -sS --max-time 45 ${shellQuote(url)}", 50)
     if (code != 0) return null
     val obj = runCatching { JSONObject(out) }.getOrNull() ?: return null
     val result = LinkedHashMap<String, Int>()

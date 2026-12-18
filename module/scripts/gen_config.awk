@@ -30,7 +30,6 @@ function emit_missing() {
   if (!seen_redir) print "redir-port: 7892"
   if (!seen_tproxy) print "tproxy-port: 7893"
   if (!seen_controller) print "external-controller: 127.0.0.1:19097"
-  if (!seen_mark) print "routing-mark: 16777216"
   if (!seen_geoauto) print "geo-auto-update: false"
   if (!seen_mode) print "mode: " force_mode
   if (!seen_log) print "log-level: warning"
@@ -115,7 +114,7 @@ in_tun {
 /^redir-port:/ { print "redir-port: 7892"; seen_redir = 1; next }
 /^tproxy-port:/ { print "tproxy-port: 7893"; seen_tproxy = 1; next }
 /^external-controller:/ { print "external-controller: 127.0.0.1:19097"; seen_controller = 1; next }
-/^routing-mark:/ { print "routing-mark: 16777216"; seen_mark = 1; next }
+/^routing-mark:/ { seen_mark = 1; next }
 /^geo-auto-update:/ { print "geo-auto-update: false"; seen_geoauto = 1; next }
 /^mode:/ { print "mode: " force_mode; seen_mode = 1; next }
 /^log-level:/ { print "log-level: warning"; seen_log = 1; next }

@@ -702,8 +702,8 @@ pre{background:var(--code);border:1px solid var(--line);border-radius:14px;paddi
     setNodeButtons();
     setMsg('测速中…', '', nodeMsgEl);
     try {
-      var url = NODE_API + '/group/' + encodeURIComponent(nodeGroup) + '/delay?timeout=5000&url=' + encodeURIComponent(NODE_TEST_URL);
-      var r = await ksuExec('/system/bin/curl -sS --max-time 25 ' + shQuote(url));
+      var url = NODE_API + '/group/' + encodeURIComponent(nodeGroup) + '/delay?timeout=3000&url=' + encodeURIComponent(NODE_TEST_URL);
+      var r = await ksuExec('/system/bin/curl -sS --max-time 45 ' + shQuote(url));
       if (r.errno !== 0) throw new Error((r.stderr || r.stdout || '测速失败').trim());
       var map = JSON.parse(r.stdout || '{}');
       var good = applyNodeDelays(map);

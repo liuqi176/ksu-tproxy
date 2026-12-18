@@ -8,6 +8,8 @@
 |---|---|---|---|
 | [MetaCubeX/mihomo](https://github.com/MetaCubeX/mihomo) | Android 端透明代理核心；模块发布包含从 `v1.19.35` 源码自编译的低内存 Android arm64 二进制（build tags：`with_gvisor with_low_memory no_tailscale no_zerotier no_easytier no_fake_tcp`，Go 1.22.2，`42,139,952` 字节，sha256 `a0879a9cd81da58a2096ad1490c03091d1c8fb085358d69868271d96e9d0da38`），负责 TCP redir、UDP TPROXY、fake-ip DNS 与规则分流；构建脚本见 `module/build_mihomo_lowmem.sh` | MIT | https://github.com/MetaCubeX/mihomo |
 | [Go](https://go.dev/) | mihomo 二进制内嵌的 Go 运行时与标准库 | BSD-3-Clause | https://go.dev/ |
+| [concord-net/concord](https://github.com/concord-net/concord) | Android 端 Rust 独立透明代理核心（默认优先）；模块发布包含从提交 `3eb1c48768551095ed85057169bfd1ab760c0261` 自编译的 Android arm64 独立可执行文件（Rust 1.100.0，`47,410,600` 字节，sha256 `fa5176703459aee53143410b749391efd06bbfc7fa645f2ae89832b13fb0aeff`），配套 NDK r27c `libc++_shared.so`（`1,794,776` 字节）；构建脚本见 `module/build_concord_android.sh`，第三方依赖清单见上游 `THIRD_PARTY_NOTICES.md` | GPL-3.0-or-later | https://github.com/concord-net/concord |
+| [Rust](https://www.rust-lang.org/) | Concord 二进制内嵌的 Rust 标准库 | MIT OR Apache-2.0 | https://www.rust-lang.org/ |
 
 ## Android App runtime libraries
 

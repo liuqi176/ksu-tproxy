@@ -3,6 +3,8 @@ module/build/
 module/.build/
 module/bin/mihomo
 module/bin/mihomo.gz
+module/bin/concord
+module/bin/libc++_shared.so
 app/build/
 app/app/build/
 app/.gradle/

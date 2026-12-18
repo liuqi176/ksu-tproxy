@@ -47,6 +47,20 @@ LOG_CLEAN_INTERVAL_FILE="$RUNDIR/log_cleanup_interval"
 LOG_CLEAN_LAST_FILE="$RUNDIR/log_cleanup_last"
 DEFAULT_LOG_CLEANUP_INTERVAL=86400
 PIDFILE="$RUNDIR/mihomo.pid"
+CORE_KIND=${KSU_TP_CORE:-}
+if [ "$CORE_KIND" != "concord" ] && [ "$CORE_KIND" != "mihomo" ]; then
+  if [ -x "$MODDIR/bin/concord" ]; then
+    CORE_KIND=concord
+  else
+    CORE_KIND=mihomo
+  fi
+fi
+if [ "$CORE_KIND" = "concord" ]; then
+  CORE_BIN="$MODDIR/bin/concord"
+else
+  CORE_KIND=mihomo
+  CORE_BIN="$MODDIR/bin/mihomo"
+fi
 
 REDIR_PORT=7892
 TPROXY_PORT=7893
@@ -67,6 +81,22 @@ STAT=/system/bin/stat
 log() {
   mkdir -p "$RUNDIR" 2>/dev/null
   echo "$(date '+%m-%d %H:%M:%S' 2>/dev/null) $*" >> "$LOG" 2>/dev/null
+}
+
+validate_core_config() {
+  _cfg=$1
+  if [ "$CORE_KIND" = "concord" ]; then
+    LD_LIBRARY_PATH="$MODDIR/bin" "$CORE_BIN" -t -c "$_cfg" --android >"$RUNDIR/configtest.log" 2>&1
+  else
+    "$CORE_BIN" -t -d "$RUNDIR" -f "$_cfg" >"$RUNDIR/configtest.log" 2>&1
+  fi
+}
+
+sync_geodata_aliases() {
+  [ "$CORE_KIND" = "concord" ] || return 0
+  if [ -f "$RUNDIR/GEOIP.metadb" ]; then
+    cp -f "$RUNDIR/GEOIP.metadb" "$RUNDIR/geoip.metadb" 2>/dev/null || true
+  fi
 }
 
 proxy_uid() {
@@ -180,12 +210,13 @@ prepare_config() {
       copy_geo_atomic "$GEODIR/$f" "$RUNDIR/$f"
     fi
   done
+  sync_geodata_aliases
   if ! $AWK -v force_mode="$MODE" -f "$MODDIR/scripts/gen_config.awk" "$src" > "$CONF_TMP" 2>"$RUNDIR/gen.log"; then
     log "config gen failed"
     rm -f "$CONF_TMP"
     return 1
   fi
-  if ! "$MODDIR/bin/mihomo" -t -d "$RUNDIR" -f "$CONF_TMP" >"$RUNDIR/configtest.log" 2>&1; then
+  if ! validate_core_config "$CONF_TMP"; then
     log "config test failed: $(tail -n 1 "$RUNDIR/configtest.log" 2>/dev/null)"
     rm -f "$CONF_TMP"
     return 1
@@ -210,10 +241,11 @@ stop_core() {
     rm -f "$PIDFILE"
   fi
   /system/bin/pkill -f "$MODDIR/bin/mihomo" 2>/dev/null
+  /system/bin/pkill -f "$MODDIR/bin/concord" 2>/dev/null
 }
 
 start_core() {
-  [ -x "$MODDIR/bin/mihomo" ] || { log "mihomo binary missing"; return 1; }
+  [ -x "$CORE_BIN" ] || { log "core binary missing: $CORE_BIN"; return 1; }
   [ -f "$CONF" ] || { log "config missing"; return 1; }
   if core_alive && ports_ok; then
     return 0
@@ -225,7 +257,12 @@ start_core() {
     log "core alive but ports missing; restarting"
     stop_core
   fi
-  "$MODDIR/bin/mihomo" -d "$RUNDIR" -f "$CONF" >> "$LOG" 2>&1 &
+  if [ "$CORE_KIND" = "concord" ]; then
+    sync_geodata_aliases
+    LD_LIBRARY_PATH="$MODDIR/bin" "$CORE_BIN" run -c "$CONF" -d "$RUNDIR" >> "$LOG" 2>&1 &
+  else
+    "$CORE_BIN" -d "$RUNDIR" -f "$CONF" >> "$LOG" 2>&1 &
+  fi
   p=$!
   echo "$p" > "$PIDFILE"
   i=0
@@ -574,12 +611,13 @@ sync_subscription_files() {
   for f in GEOIP.metadb GEOSITE.dat; do
     copy_geo_atomic "$GEODIR/$f" "$RUNDIR/$f"
   done
+  sync_geodata_aliases
   if ! $AWK -v force_mode="$(read_mode)" -f "$MODDIR/scripts/gen_config.awk" "$_tmp" > "$_test" 2>"$RUNDIR/gen.log"; then
     echo "配置转换失败：$(tail -n 1 "$RUNDIR/gen.log" 2>/dev/null)"
     rm -f "$_tmp" "$_test"
     return 1
   fi
-  if ! "$MODDIR/bin/mihomo" -t -d "$RUNDIR" -f "$_test" >"$RUNDIR/configtest.log" 2>&1; then
+  if ! validate_core_config "$_test"; then
     echo "订阅校验失败：$(tail -n 1 "$RUNDIR/configtest.log" 2>/dev/null)"
     rm -f "$_tmp" "$_test"
     return 1
@@ -614,7 +652,7 @@ update_subscription() {
     do_stop
     start_service_bg
   fi
-  echo "OK 订阅已更新并通过 mihomo 校验，核心重启中"
+  echo "OK 订阅已更新并通过核心校验，核心重启中"
   return 0
 }
 
@@ -758,6 +796,7 @@ apply_rules() {
   $IPT -t nat -F KSU_TPROXY_DNS
   $IPT -t nat -A KSU_TPROXY_DNS -m mark --mark "$CORE_MARK" -j RETURN
   $IPT -t nat -A KSU_TPROXY_DNS -m owner --uid-owner "$PROXY_UID" -j RETURN
+  $IPT -t nat -A KSU_TPROXY_DNS -m owner --uid-owner 0 -j RETURN
   $IPT -t nat -A KSU_TPROXY_DNS -d 127.0.0.0/8 -j RETURN
   $IPT -t nat -A KSU_TPROXY_DNS -p udp -j REDIRECT --to-ports "$DNS_PORT"
   $IPT -t nat -A KSU_TPROXY_DNS -p tcp -j REDIRECT --to-ports "$DNS_PORT"
@@ -767,6 +806,7 @@ apply_rules() {
   $IPT -t nat -A KSU_TPROXY_NAT -p tcp --sport "$DNS_PORT" -j RETURN
   $IPT -t nat -A KSU_TPROXY_NAT -m mark --mark "$CORE_MARK" -j RETURN
   $IPT -t nat -A KSU_TPROXY_NAT -m owner --uid-owner "$PROXY_UID" -j RETURN
+  $IPT -t nat -A KSU_TPROXY_NAT -m owner --uid-owner 0 -j RETURN
   for cidr in 0.0.0.0/8 10.0.0.0/8 100.64.0.0/10 127.0.0.0/8 169.254.0.0/16 172.16.0.0/12 192.0.0.0/24 192.0.2.0/24 192.88.99.0/24 192.168.0.0/16 198.51.100.0/24 203.0.113.0/24 224.0.0.0/4 240.0.0.0/4 255.255.255.255/32; do
     $IPT -t nat -A KSU_TPROXY_NAT -d "$cidr" -j RETURN
   done
@@ -798,6 +838,7 @@ apply_rules() {
   $IPT -t mangle -A KSU_TPROXY_MARK -p udp --sport "$DNS_PORT" -j RETURN
   $IPT -t mangle -A KSU_TPROXY_MARK -m mark --mark "$CORE_MARK" -j RETURN
   $IPT -t mangle -A KSU_TPROXY_MARK -m owner --uid-owner "$PROXY_UID" -j RETURN
+  $IPT -t mangle -A KSU_TPROXY_MARK -m owner --uid-owner 0 -j RETURN
   for cidr in 0.0.0.0/8 10.0.0.0/8 100.64.0.0/10 127.0.0.0/8 169.254.0.0/16 172.16.0.0/12 192.0.0.0/24 192.0.2.0/24 192.88.99.0/24 192.168.0.0/16 198.51.100.0/24 203.0.113.0/24 224.0.0.0/4 240.0.0.0/4 255.255.255.255/32; do
     $IPT -t mangle -A KSU_TPROXY_MARK -d "$cidr" -j RETURN
   done
@@ -827,6 +868,7 @@ apply_rules() {
   $IPT6 -t filter -N KSU_TPROXY_V6 2>/dev/null
   $IPT6 -t filter -F KSU_TPROXY_V6
   $IPT6 -t filter -A KSU_TPROXY_V6 -m owner --uid-owner "$PROXY_UID" -j RETURN
+  $IPT6 -t filter -A KSU_TPROXY_V6 -m owner --uid-owner 0 -j RETURN
   for pkg in com.tencent.mm com.tencent.mobileqq com.tencent.tim com.tencent.qqlite com.tencent.wework com.ss.android.ugc.aweme com.ss.android.ugc.aweme.lite; do
     u=$(pkg_uid "$pkg")
     [ "$u" -gt 0 ] && $IPT6 -t filter -A KSU_TPROXY_V6 -m owner --uid-owner "$u" -j RETURN
@@ -932,6 +974,23 @@ rules_present() {
       done
     fi
   fi
+
+  case "$_all" in
+    *"-A KSU_TPROXY_DNS -m owner --uid-owner 0 -j RETURN"*) ;;
+    *) return 1 ;;
+  esac
+  case "$_all" in
+    *"-A KSU_TPROXY_NAT -m owner --uid-owner 0 -j RETURN"*) ;;
+    *) return 1 ;;
+  esac
+  case "$_all" in
+    *"-A KSU_TPROXY_MARK -m owner --uid-owner 0 -j RETURN"*) ;;
+    *) return 1 ;;
+  esac
+  case "$_all6" in
+    *"-A KSU_TPROXY_V6 -m owner --uid-owner 0 -j RETURN"*) ;;
+    *) return 1 ;;
+  esac
 
   case "$_all" in
     *"-A PREROUTING -p udp -m mark --mark $MARK -j KSU_TPROXY_UDP"*) ;;
