@@ -1,6 +1,6 @@
 id=ksu-tproxy
 name=KernelSU 透明代理 (TPROXY)
-version=1.1.22
-versionCode=24
+version=1.2.0
+versionCode=25
 author=local
-description=透明代理模块：内嵌 Concord(Rust) 与 mihomo 核心，TCP REDIRECT:7892 / UDP TPROXY:7893 / DNS:1053；带 KSU WebUI，可启用/停用、切换代理模式、定时更新 Clash 订阅；复用 FlClash 配置作为回退。
+description=透明代理模块：仅内嵌 Concord Rust 核心，TCP REDIRECT:7892 / UDP TPROXY:7893 / DNS:1053；带 KSU WebUI，可启用/停用、切换代理模式、定时更新 Clash 订阅；复用 FlClash 配置作为回退。

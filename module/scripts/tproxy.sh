@@ -1,12 +1,12 @@
 #!/system/bin/sh
 # KernelSU transparent proxy controller.
 # Architecture:
-#   apps (uid 10000-19999, minus FlClash) --TCP--> nat OUTPUT REDIRECT :7892 --> mihomo redir
+#   apps (uid 10000-19999, minus FlClash) --TCP--> nat OUTPUT REDIRECT :7892 --> Concord redir
 #                                          --UDP--> mangle OUTPUT mark 0x1e2
 #                                                    ip rule fwmark 0x1e2 -> table 100 (local default lo)
-#                                                    mangle PREROUTING TPROXY :7893 --> mihomo tproxy
-#   all processes except marked mihomo DNS --53--> nat OUTPUT REDIRECT :1053 --> mihomo DNS
-#   proxy core's own DNS sockets are marked 0x1000000 by mihomo routing-mark and return early.
+#                                                    mangle PREROUTING TPROXY :7893 --> Concord tproxy
+#   all processes except the Concord DNS path --53--> nat OUTPUT REDIRECT :1053 --> Concord DNS
+#   root-owned core traffic is excluded before interception.
 #   app IPv6 is rejected so it falls back to proxied IPv4 (FlClash profile has ipv6: false).
 set -u
 
@@ -34,6 +34,7 @@ RULES_MODE_FILE="$RUNDIR/rules_mode"
 RULES_UIDS_FILE="$RUNDIR/rules_uids"
 RULES_UID_RANGES_FILE="$RUNDIR/rules_uid_ranges"
 RULES_STATE_FILE="$RUNDIR/rules.state"
+CONTROL_LOCK="$RUNDIR/control.lock"
 NODE_SELECTED_FILE="$RUNDIR/node_selected"
 NODE_GROUP_ENC_FILE="$RUNDIR/node_group_encoded"
 DEFAULT_SUB_INTERVAL=21600
@@ -46,21 +47,8 @@ LOG_TEST="$RUNDIR/configtest.log"
 LOG_CLEAN_INTERVAL_FILE="$RUNDIR/log_cleanup_interval"
 LOG_CLEAN_LAST_FILE="$RUNDIR/log_cleanup_last"
 DEFAULT_LOG_CLEANUP_INTERVAL=86400
-PIDFILE="$RUNDIR/mihomo.pid"
-CORE_KIND=${KSU_TP_CORE:-}
-if [ "$CORE_KIND" != "concord" ] && [ "$CORE_KIND" != "mihomo" ]; then
-  if [ -x "$MODDIR/bin/concord" ]; then
-    CORE_KIND=concord
-  else
-    CORE_KIND=mihomo
-  fi
-fi
-if [ "$CORE_KIND" = "concord" ]; then
-  CORE_BIN="$MODDIR/bin/concord"
-else
-  CORE_KIND=mihomo
-  CORE_BIN="$MODDIR/bin/mihomo"
-fi
+PIDFILE="$RUNDIR/concord.pid"
+CORE_BIN="$MODDIR/bin/concord"
 
 REDIR_PORT=7892
 TPROXY_PORT=7893
@@ -85,15 +73,10 @@ log() {
 
 validate_core_config() {
   _cfg=$1
-  if [ "$CORE_KIND" = "concord" ]; then
-    LD_LIBRARY_PATH="$MODDIR/bin" "$CORE_BIN" -t -c "$_cfg" --android >"$RUNDIR/configtest.log" 2>&1
-  else
-    "$CORE_BIN" -t -d "$RUNDIR" -f "$_cfg" >"$RUNDIR/configtest.log" 2>&1
-  fi
+  LD_LIBRARY_PATH="$MODDIR/bin" "$CORE_BIN" -t -c "$_cfg" --android >"$RUNDIR/configtest.log" 2>&1
 }
 
 sync_geodata_aliases() {
-  [ "$CORE_KIND" = "concord" ] || return 0
   if [ -f "$RUNDIR/GEOIP.metadb" ]; then
     cp -f "$RUNDIR/GEOIP.metadb" "$RUNDIR/geoip.metadb" 2>/dev/null || true
   fi
@@ -240,7 +223,6 @@ stop_core() {
     fi
     rm -f "$PIDFILE"
   fi
-  /system/bin/pkill -f "$MODDIR/bin/mihomo" 2>/dev/null
   /system/bin/pkill -f "$MODDIR/bin/concord" 2>/dev/null
 }
 
@@ -257,12 +239,8 @@ start_core() {
     log "core alive but ports missing; restarting"
     stop_core
   fi
-  if [ "$CORE_KIND" = "concord" ]; then
-    sync_geodata_aliases
-    LD_LIBRARY_PATH="$MODDIR/bin" "$CORE_BIN" run -c "$CONF" -d "$RUNDIR" >> "$LOG" 2>&1 &
-  else
-    "$CORE_BIN" -d "$RUNDIR" -f "$CONF" >> "$LOG" 2>&1 &
-  fi
+  sync_geodata_aliases
+  LD_LIBRARY_PATH="$MODDIR/bin" "$CORE_BIN" run -c "$CONF" -d "$RUNDIR" >> "$LOG" 2>&1 &
   p=$!
   echo "$p" > "$PIDFILE"
   i=0
@@ -549,6 +527,10 @@ set_mode() {
     rule|global|direct) ;;
     *) echo "ERR 模式必须是 rule|global|direct"; return 2 ;;
   esac
+  if ! control_lock; then
+    echo "ERR 已有模块操作正在进行"
+    return 1
+  fi
   case "$_m" in
     rule) _label="规则模式" ;;
     global) _label="全局模式" ;;
@@ -558,11 +540,13 @@ set_mode() {
   printf '%s\n' "$_m" > "$MODE_FILE"
   log "mode set to $_m"
   if [ -f "$MODDIR/disable" ]; then
+    control_unlock
     echo "OK 已保存为${_label}，模块启用后生效"
     return 0
   fi
   do_stop
   start_service_bg
+  control_unlock
   echo "OK 已切换到${_label}，核心重启中"
 }
 
@@ -604,7 +588,7 @@ sync_subscription_files() {
     return 1
   fi
   if ! grep -q 'proxies:' "$_tmp" && ! grep -q 'proxy-groups:' "$_tmp" && ! grep -q 'proxy-providers:' "$_tmp"; then
-    echo "内容不是 Clash/mihomo 配置：缺少 proxies / proxy-groups / proxy-providers"
+    echo "内容不是 Clash 配置：缺少 proxies / proxy-groups / proxy-providers"
     rm -f "$_tmp"
     return 1
   fi
@@ -636,7 +620,12 @@ sync_subscription_files() {
 
 update_subscription() {
   _url=${1:-}
+  if ! control_lock; then
+    echo "ERR 已有模块操作正在进行"
+    return 1
+  fi
   if ! sub_lock; then
+    control_unlock
     echo "ERR 已有订阅更新正在进行"
     return 1
   fi
@@ -644,6 +633,7 @@ update_subscription() {
   _out=$(sync_subscription_files "$_url" 2>&1) || _rc=$?
   sub_unlock
   if [ "$_rc" -ne 0 ]; then
+    control_unlock
     echo "ERR $_out"
     return "$_rc"
   fi
@@ -652,6 +642,7 @@ update_subscription() {
     do_stop
     start_service_bg
   fi
+  control_unlock
   echo "OK 订阅已更新并通过核心校验，核心重启中"
   return 0
 }
@@ -682,13 +673,19 @@ auto_subscription_tick() {
   fi
   echo "$_now" > "$SUB_LAST_TRY_FILE"
   _url=$(cat "$SUB_URL_FILE" 2>/dev/null)
+  if ! control_lock; then
+    log "subscription auto update skipped: control lock busy"
+    return 0
+  fi
   if ! sub_lock; then
+    control_unlock
     log "subscription auto update skipped: lock busy"
     return 0
   fi
   _rc=0
   _out=$(sync_subscription_files "$_url" 2>&1) || _rc=$?
   sub_unlock
+  control_unlock
   if [ "$_rc" -eq 0 ]; then
     log "subscription auto updated"
   else
@@ -698,27 +695,70 @@ auto_subscription_tick() {
 }
 
 remove_subscription() {
+  if ! control_lock; then
+    echo "ERR 已有模块操作正在进行"
+    return 1
+  fi
   rm -f "$SUB_SRC" "$SUB_URL_FILE" "$SUB_TIME_FILE"
   log "subscription removed; fallback to FlClash config"
   if [ ! -f "$MODDIR/disable" ]; then
     do_stop
     start_service_bg
   fi
+  control_unlock
   echo "OK 已移除订阅，回退到 FlClash 配置"
 }
 
 rules_lock() {
+  mkdir -p "$RUNDIR" 2>/dev/null || return 1
   _i=0
   while ! mkdir "$RUNDIR/rules.lock" 2>/dev/null; do
+    if [ -d "$RUNDIR/rules.lock" ]; then
+      _started=$(cat "$RUNDIR/rules.lock/started" 2>/dev/null)
+      case "$_started" in ''|*[!0-9]*) _started=0 ;; esac
+      _now=$(date +%s)
+      if [ "$_started" -gt 0 ] && [ $((_now - _started)) -gt 120 ]; then
+        rm -rf "$RUNDIR/rules.lock"
+        continue
+      fi
+    fi
     _i=$((_i + 1))
     [ "$_i" -ge 50 ] && return 1
     sleep 0.1
   done
+  date +%s > "$RUNDIR/rules.lock/started" 2>/dev/null
+  printf '%s\n' "$$" > "$RUNDIR/rules.lock/pid" 2>/dev/null
   return 0
 }
 
 rules_unlock() {
-  rmdir "$RUNDIR/rules.lock" 2>/dev/null
+  rm -rf "$RUNDIR/rules.lock" 2>/dev/null
+}
+
+control_lock() {
+  mkdir -p "$RUNDIR" 2>/dev/null || return 1
+  _i=0
+  while ! mkdir "$CONTROL_LOCK" 2>/dev/null; do
+    if [ -d "$CONTROL_LOCK" ]; then
+      _started=$(cat "$CONTROL_LOCK/started" 2>/dev/null)
+      case "$_started" in ''|*[!0-9]*) _started=0 ;; esac
+      _now=$(date +%s)
+      if [ "$_started" -gt 0 ] && [ $((_now - _started)) -gt 180 ]; then
+        rm -rf "$CONTROL_LOCK"
+        continue
+      fi
+    fi
+    _i=$((_i + 1))
+    [ "$_i" -ge 30 ] && return 1
+    sleep 0.2
+  done
+  date +%s > "$CONTROL_LOCK/started" 2>/dev/null
+  printf '%s\n' "$$" > "$CONTROL_LOCK/pid" 2>/dev/null
+  return 0
+}
+
+control_unlock() {
+  rm -rf "$CONTROL_LOCK"
 }
 
 uid_ranges() {
@@ -1133,6 +1173,7 @@ apply_saved_node() {
 
 service_loop() {
   mkdir -p "$RUNDIR"
+  trap 'cleanup_rules; stop_core; rm -f "$RUNDIR/service.pid"; exit 0' HUP INT TERM
   # single instance guard
   if [ -f "$RUNDIR/service.pid" ]; then
     old=$(cat "$RUNDIR/service.pid" 2>/dev/null)
@@ -1162,6 +1203,14 @@ service_loop() {
       rm -f "$RUNDIR/service.pid"
       log "module disabled; stopped"
       exit 0
+    fi
+    if [ -d "$CONTROL_LOCK" ]; then
+      _control_started=$(cat "$CONTROL_LOCK/started" 2>/dev/null)
+      case "$_control_started" in ''|*[!0-9]*) _control_started=0 ;; esac
+      _control_now=$(date +%s)
+      if [ "$_control_started" -gt 0 ] && [ $((_control_now - _control_started)) -gt 180 ]; then
+        rm -rf "$CONTROL_LOCK"
+      fi
     fi
     cur_src="$FLCLASH_SRC"
     [ -f "$SUB_SRC" ] && cur_src="$SUB_SRC"
@@ -1218,29 +1267,50 @@ case "${1:-service}" in
     service_loop
     ;;
   enable)
+    if ! control_lock; then
+      echo "ERR 已有模块操作正在进行"
+      exit 1
+    fi
     rm -f "$MODDIR/disable"
     start_service_bg
+    control_unlock
     echo "OK 已启用，核心启动中"
     ;;
   disable)
+    if ! control_lock; then
+      echo "ERR 已有模块操作正在进行"
+      exit 1
+    fi
     mkdir -p "$RUNDIR"
     : > "$MODDIR/disable"
     do_stop
+    control_unlock
     log "module disabled via control"
     echo "OK 已停用并清理规则"
     ;;
   restart)
+    if ! control_lock; then
+      echo "ERR 已有模块操作正在进行"
+      exit 1
+    fi
     if [ -f "$MODDIR/disable" ]; then
+      control_unlock
       echo "ERR 模块处于停用状态，先启用"
       exit 3
     fi
     stop_service
     stop_core
     start_service_bg
+    control_unlock
     echo "OK 正在重启核心"
     ;;
   stop)
+    if ! control_lock; then
+      echo "ERR 已有模块操作正在进行"
+      exit 1
+    fi
     do_stop
+    control_unlock
     log "stopped"
     echo "OK 已停止"
     ;;

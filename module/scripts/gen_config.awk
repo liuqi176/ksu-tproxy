@@ -1,5 +1,5 @@
-# Rewrite a Clash/mihomo profile (FlClash generated or subscription YAML)
-# for the standalone ksu-tproxy core.
+# Rewrite a Clash profile (FlClash generated or subscription YAML)
+# for the standalone Concord core.
 # Usage: awk -f gen_config.awk source.yaml > config.yaml
 BEGIN {
   in_dns = 0
@@ -20,6 +20,8 @@ BEGIN {
   seen_geoauto = 0
   seen_mode = 0
   seen_log = 0
+  rules_pending = 0
+  rules_injected = 0
   if (force_mode == "") force_mode = "rule"
 }
 
@@ -118,16 +120,39 @@ in_tun {
 /^geo-auto-update:/ { print "geo-auto-update: false"; seen_geoauto = 1; next }
 /^mode:/ { print "mode: " force_mode; seen_mode = 1; next }
 /^log-level:/ { print "log-level: warning"; seen_log = 1; next }
-/^rules:/ {
+/^rules:[[:space:]]*$/ {
   print
-  print "    - 'PROCESS-NAME,com.tencent.mm,DIRECT'"
-  print "    - 'PROCESS-NAME,com.tencent.mobileqq,DIRECT'"
-  print "    - 'PROCESS-NAME,com.tencent.tim,DIRECT'"
-  print "    - 'PROCESS-NAME,com.tencent.qqlite,DIRECT'"
-  print "    - 'PROCESS-NAME,com.tencent.wework,DIRECT'"
-  print "    - 'PROCESS-NAME,com.ss.android.ugc.aweme,DIRECT'"
-  print "    - 'PROCESS-NAME,com.ss.android.ugc.aweme.lite,DIRECT'"
+  rules_pending = 1
   next
+}
+
+function emit_process_rules(indent) {
+  print indent "- 'PROCESS-NAME,com.tencent.mm,DIRECT'"
+  print indent "- 'PROCESS-NAME,com.tencent.mobileqq,DIRECT'"
+  print indent "- 'PROCESS-NAME,com.tencent.tim,DIRECT'"
+  print indent "- 'PROCESS-NAME,com.tencent.qqlite,DIRECT'"
+  print indent "- 'PROCESS-NAME,com.tencent.wework,DIRECT'"
+  print indent "- 'PROCESS-NAME,com.ss.android.ugc.aweme,DIRECT'"
+  print indent "- 'PROCESS-NAME,com.ss.android.ugc.aweme.lite,DIRECT'"
+  rules_injected = 1
+}
+
+rules_pending && !rules_injected {
+  if ($0 ~ /^[[:space:]]*$/) {
+    print
+    next
+  }
+  if ($0 ~ /^[^[:space:]]/) {
+    emit_process_rules("  ")
+    rules_pending = 0
+  } else if ($0 ~ /^[[:space:]]*-/) {
+    match($0, /^[[:space:]]+/)
+    emit_process_rules(substr($0, 1, RLENGTH))
+    rules_pending = 0
+  } else {
+    print
+    next
+  }
 }
 
 {
@@ -136,6 +161,7 @@ in_tun {
 }
 
 END {
+  if (rules_pending && !rules_injected) emit_process_rules("  ")
   if (in_dns && !dns_listen) print (dns_indent == "" ? "  " : dns_indent) "listen: 127.0.0.1:1053"
   if (in_tun && !tun_enable) print (tun_indent == "" ? "  " : tun_indent) "enable: false"
   emit_missing()

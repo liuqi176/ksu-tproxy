@@ -12,8 +12,8 @@ android {
         applicationId = "com.dsh.ksu.tproxy"
         minSdk = 26
         targetSdk = 36
-        versionCode = 21
-        versionName = "1.1.23"
+        versionCode = 25
+        versionName = "1.2.0"
     }
 
     buildTypes {
@@ -43,6 +43,7 @@ android {
 
 dependencies {
     implementation("androidx.activity:activity-compose:1.11.0")
+    implementation("androidx.lifecycle:lifecycle-runtime-compose:2.9.4")
     implementation("androidx.compose.ui:ui:1.11.4")
     implementation("androidx.compose.foundation:foundation:1.11.4")
     implementation("androidx.compose.runtime:runtime:1.11.4")

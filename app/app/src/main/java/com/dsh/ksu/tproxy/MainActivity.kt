@@ -31,6 +31,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
@@ -971,33 +972,40 @@ private fun ProxyScreen() {
     var logMessage by remember { mutableStateOf("") }
     var logText by remember { mutableStateOf("") }
     var page by rememberSaveable { mutableStateOf(0) }
+    var refreshInFlight by remember { mutableStateOf(false) }
 
     fun loadAll(showLog: Boolean = true) {
+        if (refreshInFlight) return
+        refreshInFlight = true
         scope.launch {
-            val (code, out) = withContext(Dispatchers.IO) {
-                RootShell.exec("/system/bin/sh $CTRL get-status", 25)
-            }
-            if (code == 0) {
-                try {
-                    val parsed = parseStatus(out)
-                    if (parsed != status) {
-                        status = parsed
-                        ProxyTileService.requestUpdate(context.applicationContext)
-                    }
-                    if (subUrl.isBlank() && parsed.subscriptionUrl.isNotBlank()) {
-                        subUrl = parsed.subscriptionUrl
-                    }
-                } catch (e: Exception) {
-                    message = "状态解析失败：${e.message}"
+            try {
+                val (code, out) = withContext(Dispatchers.IO) {
+                    RootShell.exec("/system/bin/sh $CTRL get-status", 25)
                 }
-            } else {
-                message = out.ifBlank { "读取状态失败（$code）" }
-            }
-            if (showLog) {
-                val (_, log) = withContext(Dispatchers.IO) {
-                    RootShell.exec("tail -n 80 $LOG_PATH", 10)
+                if (code == 0) {
+                    try {
+                        val parsed = parseStatus(out)
+                        if (parsed != status) {
+                            status = parsed
+                            ProxyTileService.requestUpdate(context.applicationContext)
+                        }
+                        if (subUrl.isBlank() && parsed.subscriptionUrl.isNotBlank()) {
+                            subUrl = parsed.subscriptionUrl
+                        }
+                    } catch (e: Exception) {
+                        message = "状态解析失败：${e.message}"
+                    }
+                } else {
+                    message = out.ifBlank { "读取状态失败（$code）" }
                 }
-                logText = log
+                if (showLog) {
+                    val (_, log) = withContext(Dispatchers.IO) {
+                        RootShell.exec("tail -n 80 $LOG_PATH", 10)
+                    }
+                    if (log != logText) logText = log
+                }
+            } finally {
+                refreshInFlight = false
             }
         }
     }
@@ -1029,12 +1037,15 @@ private fun ProxyScreen() {
         }
     }
 
-    LaunchedEffect(Unit) { loadAll() }
-    LaunchedEffect(Unit) {
-        while (true) {
-            delay(10_000)
-            if (!busy && page == 0) loadAll(false)
+    LifecycleResumeEffect(Unit) {
+        loadAll()
+        val poller = scope.launch {
+            while (true) {
+                delay(15_000)
+                if (!busy && page == 0) loadAll(false)
+            }
         }
+        onPauseOrDispose { poller.cancel() }
     }
 
     AnimatedContent(
@@ -1064,7 +1075,7 @@ private fun ProxyScreen() {
         topBar = {
             TopAppBar(
                 title = "透明代理",
-                subtitle = "KernelSU · mihomo TPROXY",
+                subtitle = "KernelSU · Concord Rust TPROXY",
             )
         },
     ) { padding ->
@@ -1199,7 +1210,7 @@ private fun ProxyScreen() {
                     TextField(
                         value = subUrl,
                         onValueChange = { subUrl = it },
-                        label = "Clash / mihomo YAML 订阅 URL",
+                        label = "Clash YAML 订阅 URL",
                         singleLine = true,
                         enabled = !busy,
                         modifier = Modifier.fillMaxWidth(),
