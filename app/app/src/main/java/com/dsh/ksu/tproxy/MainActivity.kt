@@ -103,6 +103,12 @@ class MainActivity : ComponentActivity() {
             }
         }
     }
+
+    override fun onResume() {
+        super.onResume()
+        // Rebind/refresh the quick-settings tile whenever the control app is opened.
+        ProxyTileService.requestUpdate(this)
+    }
 }
 
 private data class AppEntry(

@@ -71,6 +71,18 @@ log() {
   echo "$(date '+%m-%d %H:%M:%S' 2>/dev/null) $*" >> "$LOG" 2>/dev/null
 }
 
+# Ask the optional control app to rebind its Quick Settings tile after a
+# controller-initiated state change. Keep this asynchronous so `am` startup
+# never delays enable/disable/restart.
+notify_app_tile() {
+  if [ -x /system/bin/am ]; then
+    (/system/bin/am broadcast --user 0 --receiver-foreground \
+      -n com.dsh.ksu.tproxy/.TileRefreshReceiver \
+      -a com.dsh.ksu.tproxy.ACTION_REFRESH_TILE \
+      >/dev/null 2>&1 &) 2>/dev/null || true
+  fi
+}
+
 validate_core_config() {
   _cfg=$1
   LD_LIBRARY_PATH="$MODDIR/bin" "$CORE_BIN" -t -c "$_cfg" --android >"$RUNDIR/configtest.log" 2>&1
@@ -1191,6 +1203,7 @@ service_loop() {
     rules_active=1
     printf '1\n' > "$RULES_STATE_FILE"
   fi
+  notify_app_tile
 
   while true; do
     mkdir -p "$RUNDIR"
@@ -1202,6 +1215,7 @@ service_loop() {
       stop_core
       rm -f "$RUNDIR/service.pid"
       log "module disabled; stopped"
+      notify_app_tile
       exit 0
     fi
     if [ -d "$CONTROL_LOCK" ]; then
@@ -1238,12 +1252,16 @@ service_loop() {
 
     if start_core; then
       if ensure_rules; then
+        if [ "$rules_active" != "1" ]; then
+          notify_app_tile
+        fi
         rules_active=1
       fi
     else
       if [ "$rules_active" = "1" ]; then
         cleanup_rules
         rules_active=0
+        notify_app_tile
       fi
       log "core unavailable; rules removed"
     fi
@@ -1274,6 +1292,7 @@ case "${1:-service}" in
     rm -f "$MODDIR/disable"
     start_service_bg
     control_unlock
+    notify_app_tile
     echo "OK 已启用，核心启动中"
     ;;
   disable)
@@ -1285,6 +1304,7 @@ case "${1:-service}" in
     : > "$MODDIR/disable"
     do_stop
     control_unlock
+    notify_app_tile
     log "module disabled via control"
     echo "OK 已停用并清理规则"
     ;;
@@ -1302,6 +1322,7 @@ case "${1:-service}" in
     stop_core
     start_service_bg
     control_unlock
+    notify_app_tile
     echo "OK 正在重启核心"
     ;;
   stop)
@@ -1311,6 +1332,7 @@ case "${1:-service}" in
     fi
     do_stop
     control_unlock
+    notify_app_tile
     log "stopped"
     echo "OK 已停止"
     ;;
