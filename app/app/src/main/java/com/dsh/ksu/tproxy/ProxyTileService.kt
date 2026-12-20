@@ -139,7 +139,7 @@ class ProxyTileService : TileService() {
         val subtitle = when {
             status.disabled -> "已停用"
             ready -> "运行中"
-            else -> "未就绪"
+            else -> "启动中"
         }
         Log.d(TAG, "paint ready=$ready disabled=${status.disabled} service=${status.service} core=${status.core} rules=${status.rules}")
         tile.state = if (ready) Tile.STATE_ACTIVE else Tile.STATE_INACTIVE

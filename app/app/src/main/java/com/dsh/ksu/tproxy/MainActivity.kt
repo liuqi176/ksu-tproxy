@@ -64,6 +64,8 @@ import io.github.suqi8.coui.kmp.theme.ThemeController
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.net.URLEncoder
@@ -586,7 +588,7 @@ private fun statusSummary(s: ProxyStatus): String = when {
     s.disabled -> "已停用，流量直连"
     s.service && s.core && s.rules -> "运行中，应用流量经代理核心转发"
     s.service -> "服务启动中，等待核心与规则就绪"
-    else -> "未运行"
+    else -> "已启用，等待服务启动"
 }
 
 private fun formatEpoch(epoch: Long): String {
@@ -978,13 +980,11 @@ private fun ProxyScreen() {
     var logMessage by remember { mutableStateOf("") }
     var logText by remember { mutableStateOf("") }
     var page by rememberSaveable { mutableStateOf(0) }
-    var refreshInFlight by remember { mutableStateOf(false) }
+    val refreshMutex = remember { Mutex() }
 
     fun loadAll(showLog: Boolean = true) {
-        if (refreshInFlight) return
-        refreshInFlight = true
         scope.launch {
-            try {
+            refreshMutex.withLock {
                 val (code, out) = withContext(Dispatchers.IO) {
                     RootShell.exec("/system/bin/sh $CTRL get-status", 25)
                 }
@@ -1010,8 +1010,6 @@ private fun ProxyScreen() {
                     }
                     if (log != logText) logText = log
                 }
-            } finally {
-                refreshInFlight = false
             }
         }
     }
@@ -1033,7 +1031,11 @@ private fun ProxyScreen() {
             if (code == 0) {
                 val text = lastLine.removePrefix("OK ").ifBlank { "$label 完成" }
                 if (toLog) logMessage = text else message = text
-                delay(refreshDelayMs)
+                // Refresh immediately after the command so the switch does not
+                // keep showing the previous state for several seconds.
+                delay(400L)
+                loadAll(false)
+                delay((refreshDelayMs - 400L).coerceAtLeast(0L))
             } else {
                 val text = lastLine.ifBlank { "$label 失败（退出码 $code）" }
                 if (toLog) logMessage = text else message = text

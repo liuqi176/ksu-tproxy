@@ -241,7 +241,7 @@ pre{background:var(--code);border:1px solid var(--line);border-radius:14px;paddi
   var LOG = '/data/adb/ksu-tproxy/tproxy.log';
   var busy = false;
   var status = null;
-  var statusInFlight = false;
+  var statusChain = Promise.resolve();
   var lastStatusRaw = '';
   var msgEl = document.getElementById('msg');
   var modeMsgEl = document.getElementById('modeMsg');
@@ -884,9 +884,7 @@ pre{background:var(--code);border:1px solid var(--line);border-radius:14px;paddi
     }
   }
 
-  async function loadStatus(silent) {
-    if (statusInFlight) return;
-    statusInFlight = true;
+  async function fetchStatus(silent) {
     try {
       var r = await ksuExec('/system/bin/sh ' + CTRL + ' get-status');
       if (r.errno !== 0) throw new Error(r.stderr || r.stdout || 'status failed');
@@ -900,9 +898,14 @@ pre{background:var(--code);border:1px solid var(--line);border-radius:14px;paddi
     } catch (e) {
       if (!silent) setMsg(String(e && e.message ? e.message : e), 'err');
       document.getElementById('topHint').textContent = '读取状态失败：' + String(e && e.message ? e.message : e);
-    } finally {
-      statusInFlight = false;
     }
+  }
+
+  function loadStatus(silent) {
+    statusChain = statusChain.catch(function () {}).then(function () {
+      return fetchStatus(silent);
+    });
+    return statusChain;
   }
 
   async function loadLog() {
@@ -950,6 +953,8 @@ pre{background:var(--code);border:1px solid var(--line);border-radius:14px;paddi
         var first = out.split('\n').filter(function (x) { return x.trim(); }).pop() || (label + '完成');
         setMsg(first.replace(/^OK\s*/, ''), 'ok', resultEl);
       }
+      await sleep(350);
+      await loadStatus(true);
       var delays = refreshDelays || [1500, 4000];
       for (var i = 0; i < delays.length; i++) {
         await sleep(delays[i]);
@@ -985,7 +990,6 @@ pre{background:var(--code);border:1px solid var(--line);border-radius:14px;paddi
 
   document.getElementById('enableSwitch').addEventListener('change', function (ev) {
     var want = ev.target.checked;
-    ev.target.checked = !want;
     runOp(want ? '启用' : '停用',
       '/system/bin/sh ' + CTRL + ' ' + (want ? 'enable' : 'disable'),
       [1200, 3000, 6000]);

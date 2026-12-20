@@ -2,7 +2,7 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")" && pwd)"
-OUT="${1:-/sdcard/Download/DSH-Go/ksu-tproxy-v1.2.1-concord-only.zip}"
+OUT="${1:-/sdcard/Download/DSH-Go/ksu-tproxy-v1.2.2-concord-only.zip}"
 CONCORD="$ROOT/bin/concord"
 CONCORD_SHA="fa5176703459aee53143410b749391efd06bbfc7fa645f2ae89832b13fb0aeff"
 CONCORD_LIB="$ROOT/bin/libc++_shared.so"
