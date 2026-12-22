@@ -683,26 +683,30 @@ auto_subscription_tick() {
   if [ "$_try" -gt 0 ] && [ $((_now - _try)) -lt "$_retry" ]; then
     return 0
   fi
-  echo "$_now" > "$SUB_LAST_TRY_FILE"
+  # Never hold the service loop while curl downloads: a 45s network timeout
+  # would otherwise delay core/rule health checks and user commands.
+  if [ -d "$RUNDIR/subscription.auto.lock" ]; then
+    return 0
+  fi
+  mkdir -p "$RUNDIR" 2>/dev/null
+  mkdir "$RUNDIR/subscription.auto.lock" 2>/dev/null || return 0
+  printf '%s\n' "$_now" > "$SUB_LAST_TRY_FILE"
   _url=$(cat "$SUB_URL_FILE" 2>/dev/null)
-  if ! control_lock; then
-    log "subscription auto update skipped: control lock busy"
-    return 0
-  fi
-  if ! sub_lock; then
-    control_unlock
-    log "subscription auto update skipped: lock busy"
-    return 0
-  fi
-  _rc=0
-  _out=$(sync_subscription_files "$_url" 2>&1) || _rc=$?
-  sub_unlock
-  control_unlock
-  if [ "$_rc" -eq 0 ]; then
-    log "subscription auto updated"
-  else
-    log "subscription auto update failed: $_out"
-  fi
+  (
+    trap 'rm -rf "$RUNDIR/subscription.auto.lock"' 0 HUP INT TERM
+    if ! sub_lock; then
+      log "subscription auto update skipped: lock busy"
+      exit 0
+    fi
+    _rc=0
+    _out=$(sync_subscription_files "$_url" 2>&1) || _rc=$?
+    sub_unlock
+    if [ "$_rc" -eq 0 ]; then
+      log "subscription auto updated"
+    else
+      log "subscription auto update failed: $_out"
+    fi
+  ) >> "$LOG" 2>&1 &
   return 0
 }
 
@@ -1276,7 +1280,13 @@ service_loop() {
         node_applied_key="$node_key"
       fi
     fi
-    sleep 15
+    # Recover quickly when the core/rules are down; use a lighter interval
+    # while everything is healthy.
+    if [ "$rules_active" = "1" ]; then
+      sleep 15
+    else
+      sleep 5
+    fi
   done
 }
 

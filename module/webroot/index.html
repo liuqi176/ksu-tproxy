@@ -945,6 +945,7 @@ pre{background:var(--code);border:1px solid var(--line);border-radius:14px;paddi
     resultEl = resultEl || msgEl;
     setBusy(true);
     setMsg(label + '中…', '', resultEl);
+    var ok = false;
     try {
       var r = await ksuExec(command);
       var out = ((r.stdout || '') + (r.stderr || '')).trim();
@@ -952,20 +953,28 @@ pre{background:var(--code);border:1px solid var(--line);border-radius:14px;paddi
       else {
         var first = out.split('\n').filter(function (x) { return x.trim(); }).pop() || (label + '完成');
         setMsg(first.replace(/^OK\s*/, ''), 'ok', resultEl);
+        ok = true;
       }
-      await sleep(350);
+      await sleep(300);
       await loadStatus(true);
-      var delays = refreshDelays || [1500, 4000];
-      for (var i = 0; i < delays.length; i++) {
-        await sleep(delays[i]);
-        await loadStatus(true);
-      }
       await loadLog();
     } catch (e) {
       setMsg(String(e && e.message ? e.message : e), 'err', resultEl);
     } finally {
       setBusy(false);
       paint();
+    }
+    // Follow-up reads run after the controls are unlocked, so a slow core
+    // startup never makes the entire panel feel frozen.
+    if (ok) {
+      var delays = refreshDelays || [1500, 4000];
+      var cumulative = 300;
+      for (var i = 0; i < delays.length; i++) {
+        cumulative += delays[i];
+        setTimeout(function () {
+          loadStatus(true);
+        }, cumulative);
+      }
     }
   }
 

@@ -535,6 +535,17 @@ internal object RootShell {
             val done = process.waitFor(timeoutSeconds, TimeUnit.SECONDS)
             if (!done) {
                 process.destroy()
+                try {
+                    if (!process.waitFor(800, TimeUnit.MILLISECONDS)) {
+                        process.destroyForcibly()
+                    }
+                } catch (_: Exception) {
+                    process.destroyForcibly()
+                }
+                try {
+                    process.inputStream.close()
+                } catch (_: Exception) {
+                }
                 return 124 to (out.toString() + "\n命令超时").trim()
             }
             reader.join(1000)
@@ -1031,17 +1042,21 @@ private fun ProxyScreen() {
             if (code == 0) {
                 val text = lastLine.removePrefix("OK ").ifBlank { "$label 完成" }
                 if (toLog) logMessage = text else message = text
-                // Refresh immediately after the command so the switch does not
-                // keep showing the previous state for several seconds.
-                delay(400L)
-                loadAll(false)
-                delay((refreshDelayMs - 400L).coerceAtLeast(0L))
+                // Unlock the controls as soon as the command returns and refresh
+                // immediately; the delayed pass waits for a newly started core.
+                delay(300L)
             } else {
                 val text = lastLine.ifBlank { "$label 失败（退出码 $code）" }
                 if (toLog) logMessage = text else message = text
             }
             busy = false
             loadAll()
+            if (code == 0 && refreshDelayMs > 300L) {
+                scope.launch {
+                    delay(refreshDelayMs - 300L)
+                    loadAll(false)
+                }
+            }
         }
     }
 
