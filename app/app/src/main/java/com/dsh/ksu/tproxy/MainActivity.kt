@@ -63,8 +63,11 @@ import io.github.suqi8.coui.kmp.theme.ColorSchemeMode
 import io.github.suqi8.coui.kmp.theme.ThemeController
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
@@ -79,6 +82,8 @@ internal const val CTRL = "/data/adb/modules/ksu-tproxy/scripts/tproxy.sh"
 private const val LOG_PATH = "/data/adb/ksu-tproxy/tproxy.log"
 private const val CTRL_API = "http://127.0.0.1:19097"
 private const val NODE_TEST_URL = "https://cp.cloudflare.com/generate_204"
+private const val NODE_TEST_TIMEOUT_MS = 2000
+private const val NODE_TEST_CONCURRENCY = 6
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -754,18 +759,20 @@ private fun loadNodeState(): NodeState? {
     return NodeState(group, now, resolveNode(proxies, now), entries)
 }
 
-private fun fetchGroupDelay(group: String): Map<String, Int>? {
-    val url = "$CTRL_API/group/${encodeNodePart(group)}/delay?timeout=3000&url=${encodeNodePart(NODE_TEST_URL)}"
-    val (code, out) = RootShell.exec("/system/bin/curl -sS --max-time 45 ${shellQuote(url)}", 50)
-    if (code != 0) return null
-    val obj = runCatching { JSONObject(out) }.getOrNull() ?: return null
-    val result = LinkedHashMap<String, Int>()
-    val keys = obj.keys()
-    while (keys.hasNext()) {
-        val key = keys.next()
-        result[key] = obj.optInt(key, 0)
-    }
-    return result
+// 逐节点请求 /proxies/<name>/delay：单节点超时只受本次 timeout 控制，
+// 不受订阅中 url-test 分组的 timeout 放大，也无需等待整组全部超时才有结果。
+// 返回 >0 为延迟，0 为超时/失败，-1 为控制器不可达。
+private fun probeNodeDelay(name: String): Int {
+    val url = "$CTRL_API/proxies/${encodeNodePart(name)}/delay?timeout=$NODE_TEST_TIMEOUT_MS&url=${encodeNodePart(NODE_TEST_URL)}"
+    val cmd = "/system/bin/curl -sS --max-time 5 -w '\\n%{http_code}' ${shellQuote(url)}"
+    val (code, out) = RootShell.exec(cmd, 8)
+    if (code != 0) return -1
+    val nl = out.lastIndexOf('\n')
+    val status = (if (nl >= 0) out.substring(nl + 1) else out).trim()
+    if (status != "200") return 0
+    val body = if (nl >= 0) out.substring(0, nl).trim() else ""
+    val delay = runCatching { JSONObject(body).optInt("delay", 0) }.getOrDefault(0)
+    return delay.coerceAtLeast(0)
 }
 
 private fun setNodeSelected(group: String, name: String): Boolean {
@@ -831,17 +838,33 @@ private fun NodeScreen(onBack: () -> Unit) {
     fun testAll() {
         val current = state ?: return
         if (busy) return
+        val entries = current.entries
+        val total = entries.size
+        if (total == 0) return
         busy = true
-        message = "测速中…"
+        message = "测速中… 0 / $total"
         scope.launch {
-            val map = withContext(Dispatchers.IO) { fetchGroupDelay(current.group) }
-            if (map != null) {
-                delays = map
-                val good = map.values.count { it > 0 }
-                message = "测速完成：$good / ${current.entries.size} 个节点可用"
-            } else {
-                message = "测速失败，请检查代理核心"
+            val updated = ConcurrentHashMap<String, Int>(delays)
+            val gate = Semaphore(NODE_TEST_CONCURRENCY)
+            var done = 0
+            var good = 0
+            var netFailed = 0
+            coroutineScope {
+                for (entry in entries) {
+                    launch(Dispatchers.IO) {
+                        val delay = gate.withPermit { probeNodeDelay(entry.name) }
+                        updated[entry.name] = delay
+                        withContext(Dispatchers.Main) {
+                            done++
+                            if (delay < 0) netFailed++ else if (delay > 0) good++
+                            delays = updated.toMap()
+                            message = "测速中… $done / $total"
+                        }
+                    }
+                }
             }
+            message = if (netFailed == total) "测速失败：无法连接代理控制器"
+            else "测速完成：$good / $total 个节点可用"
             busy = false
         }
     }

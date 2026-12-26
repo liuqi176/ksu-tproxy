@@ -11,19 +11,19 @@ Releases：https://github.com/liuqi176/ksu-tproxy/releases
   - TCP `REDIRECT :7892`、UDP `TPROXY :7893`、DNS `:1053`
   - 代理规则显式排除 UID 0（核心自身流量），配置不写 `routing-mark`，避免 Android 移动数据下 `SO_MARK` 破坏默认网络路由；Wi-Fi 与移动数据均可透明代理
   - 默认复用 FlClash `config.yaml`，支持自有 Clash YAML 订阅与定时更新
-  - 内置 WebUI：状态、开关、`rule/global/direct` 模式、订阅更新/移除、定时更新、应用代理黑白名单、重启核心、日志；应用列表常驻 DOM + 事件委托，搜索和勾选不重建节点；运行日志支持手动清空与定时清理；应用列表枚举所有用户的 UID 实例（含分身/多开），规则按 `pm list users` 动态覆盖各用户 UID 区间；节点页可查看当前节点组、测速并勾选切换节点，用户选中的节点持久化并在重启/订阅更新后恢复；健康检查统一使用 HTTPS 避免误判节点
+  - 内置 WebUI：状态、开关、`rule/global/direct` 模式、订阅更新/移除、定时更新、应用代理黑白名单、重启核心、日志；应用列表常驻 DOM + 事件委托，搜索和勾选不重建节点；运行日志支持手动清空与定时清理；应用列表枚举所有用户的 UID 实例（含分身/多开），规则按 `pm list users` 动态覆盖各用户 UID 区间；节点页可查看当前节点组、逐节点并发测速（2 秒超时、6 路并发、结果逐行刷新）并勾选切换节点，用户选中的节点持久化并在重启/订阅更新后恢复；健康检查统一使用 HTTPS 避免误判节点
   - **app/**：Jetpack Compose + COUI 2.2.0 控制 App
   - 通过 `su -c` 调用 `/data/adb/modules/ksu-tproxy/scripts/tproxy.sh`
   - 控制中心磁贴：显示透明代理运行状态，点击切换启用/停用，长按打开 KSU WebUI 的透明代理页面
   - 应用代理控制页：跟随订阅 / 黑名单 / 白名单，读取全部应用 UID 实例（含分身/多开），支持“显示系统应用”开关
-  - 订阅节点页：读取当前订阅的节点组，展示每个节点延迟，测速全部节点并勾选切换
+  - 订阅节点页：读取当前订阅的节点组，展示每个节点延迟，逐节点并发测速全部节点（结果逐行刷新）并勾选切换
   - 运行状态区仅“启用透明代理”可交互，守护服务 / 代理核心 / iptables 规则 / 配置来源 / 订阅更新时间均为只读展示
   - 运行日志卡片：显示日志大小、定时清理周期与下次清理时间，可清空日志或切换定时清理周期
   - 首次使用请在 KernelSU 管理器 → 超级用户 中手动授予本应用 root
 
 ## 安装
 
-- 模块：下载 `ksu-tproxy-v1.2.3-concord-only.zip` → KernelSU 管理器 → 模块 → 从本地安装 → 重启
+- 模块：下载 `ksu-tproxy-v1.2.4-concord-only.zip` → KernelSU 管理器 → 模块 → 从本地安装 → 重启
 - 控制 App：安装 `ksu-tproxy-control.apk`（release 构建，debug 签名）
 - 重启后在 KernelSU 管理器模块页或 KSU WebUI 打开「透明代理」
 
@@ -48,7 +48,7 @@ sh /data/adb/modules/ksu-tproxy/scripts/tproxy.sh set-mode rule
 # 模块（需要 git、Rust 1.100.0、Android NDK r27c、python3、sha256sum）
 cd module
 ./build_concord_android.sh
-./build.sh /tmp/ksu-tproxy-v1.2.3-concord-only.zip
+./build.sh /tmp/ksu-tproxy-v1.2.4-concord-only.zip
 
 # 控制 App（JDK 17、Android SDK Platform 37、Gradle wrapper 9.3.1）
 cd app

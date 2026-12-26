@@ -263,6 +263,8 @@ pre{background:var(--code);border:1px solid var(--line);border-radius:14px;paddi
   var logMsgEl = document.getElementById('logMsg');
   var NODE_API = 'http://127.0.0.1:19097';
   var NODE_TEST_URL = 'https://cp.cloudflare.com/generate_204';
+  var NODE_TEST_TIMEOUT_MS = 2000;
+  var NODE_TEST_CONCURRENCY = 6;
   var nodeGroup = '';
   var nodeNow = '';
   var nodeFinal = '';
@@ -598,17 +600,32 @@ pre{background:var(--code);border:1px solid var(--line);border-radius:14px;paddi
     if (test) test.disabled = nodeLoading || nodeBusy || !nodeRows.length;
   }
 
-  function applyNodeDelays(map) {
-    var good = 0;
-    for (var i = 0; i < nodeRows.length; i++) {
-      var item = nodeRows[i];
-      item.delay = Object.prototype.hasOwnProperty.call(map, item.name) ? (Number(map[item.name]) || 0) : 0;
-      if (item.delay > 0) good++;
-      item.lat.className = 'lat' + nodeLatencyClass(item.delay);
-      item.lat.textContent = nodeLatencyText(item.delay);
-    }
+  function setNodeDelay(item, delay) {
+    item.delay = delay;
+    item.lat.className = 'lat' + nodeLatencyClass(delay);
+    item.lat.textContent = nodeLatencyText(delay);
     updateNodeInfo();
-    return good;
+  }
+
+  // 逐节点请求 /proxies/<name>/delay：单节点超时只受本次 timeout 控制，
+  // 不受订阅中 url-test 分组的 timeout 放大，也无需等待整组全部超时才有结果。
+  // 返回 >0 为延迟，0 为超时/失败，-1 为控制器不可达。
+  async function probeNodeDelay(name) {
+    var url = NODE_API + '/proxies/' + encodeURIComponent(name) + '/delay?timeout=' +
+      NODE_TEST_TIMEOUT_MS + '&url=' + encodeURIComponent(NODE_TEST_URL);
+    var cmd = '/system/bin/curl -sS --max-time 5 -w ' + shQuote('\\n%{http_code}') + ' ' + shQuote(url);
+    var r;
+    try { r = await ksuExec(cmd); } catch (e) { return -1; }
+    if (r.errno !== 0) return -1;
+    var out = r.stdout || '';
+    var nl = out.lastIndexOf('\n');
+    var status = (nl >= 0 ? out.slice(nl + 1) : out).trim();
+    if (status !== '200') return 0;
+    var body = (nl >= 0 ? out.slice(0, nl) : '').trim();
+    try {
+      var d = Number(JSON.parse(body || '{}').delay) || 0;
+      return d > 0 ? d : 0;
+    } catch (e) { return 0; }
   }
 
   async function loadNodes(force) {
@@ -697,21 +714,41 @@ pre{background:var(--code);border:1px solid var(--line);border-radius:14px;paddi
   }
 
   async function testNodeDelays() {
-    if (nodeBusy || nodeLoading || !nodeGroup) return;
+    if (nodeBusy || nodeLoading || !nodeGroup || !nodeRows.length) return;
     nodeBusy = true;
     setNodeButtons();
-    setMsg('测速中…', '', nodeMsgEl);
+    var list = nodeRows.slice();
+    var total = list.length;
+    var next = 0, done = 0, good = 0, netFailed = 0;
+    var testBtn = document.getElementById('btnNodeTest');
+    setMsg('测速中… 0 / ' + total, '', nodeMsgEl);
     try {
-      var url = NODE_API + '/group/' + encodeURIComponent(nodeGroup) + '/delay?timeout=3000&url=' + encodeURIComponent(NODE_TEST_URL);
-      var r = await ksuExec('/system/bin/curl -sS --max-time 45 ' + shQuote(url));
-      if (r.errno !== 0) throw new Error((r.stderr || r.stdout || '测速失败').trim());
-      var map = JSON.parse(r.stdout || '{}');
-      var good = applyNodeDelays(map);
-      setMsg('测速完成：' + good + ' / ' + nodeRows.length + ' 个节点可用', 'ok', nodeMsgEl);
+      async function worker() {
+        while (next < total) {
+          var item = list[next++];
+          var delay = await probeNodeDelay(item.name);
+          if (delay < 0) netFailed++;
+          else if (delay > 0) good++;
+          done++;
+          setNodeDelay(item, delay < 0 ? 0 : delay);
+          setMsg('测速中… ' + done + ' / ' + total, '', nodeMsgEl);
+          if (testBtn) testBtn.textContent = '测速 ' + done + '/' + total;
+        }
+      }
+      var workers = [];
+      var width = Math.min(NODE_TEST_CONCURRENCY, total);
+      for (var i = 0; i < width; i++) workers.push(worker());
+      await Promise.all(workers);
+      if (netFailed === total) {
+        setMsg('测速失败：无法连接代理控制器', 'err', nodeMsgEl);
+      } else {
+        setMsg('测速完成：' + good + ' / ' + total + ' 个节点可用', 'ok', nodeMsgEl);
+      }
     } catch (e) {
       setMsg('测速失败：' + (e && e.message ? e.message : e), 'err', nodeMsgEl);
     } finally {
       nodeBusy = false;
+      if (testBtn) testBtn.textContent = '测速';
       setNodeButtons();
     }
   }
