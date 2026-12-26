@@ -134,6 +134,8 @@ function emit_process_rules(indent) {
   print indent "- 'PROCESS-NAME,com.tencent.wework,DIRECT'"
   print indent "- 'PROCESS-NAME,com.ss.android.ugc.aweme,DIRECT'"
   print indent "- 'PROCESS-NAME,com.ss.android.ugc.aweme.lite,DIRECT'"
+  # DSH Go 的模型 / 图片接口中转站（https://38.175.201.118/v1）经代理节点不可达，固定直连。
+  print indent "- 'IP-CIDR,38.175.201.118/32,DIRECT,no-resolve'"
   rules_injected = 1
 }
 
